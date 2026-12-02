@@ -21,11 +21,13 @@ import {
 type DriverDashboardProps = {
   onStartTrip?: () => void;
   isStartingTrip?: boolean;
+  onSharingSettings?: () => void;
 };
 
 function DriverDashboard({
   onStartTrip,
   isStartingTrip = false,
+  onSharingSettings,
 }: DriverDashboardProps) {
   return (
     <ScrollView
@@ -53,6 +55,20 @@ function DriverDashboard({
       >
         <Text style={styles.startTripButtonText}>
           {isStartingTrip ? 'Starting Trip...' : 'Start Trip'}
+        </Text>
+      </Pressable>
+
+      {/* Sharing Settings navigation */}
+      <Pressable
+        style={styles.sharingButton}
+        onPress={onSharingSettings}
+        disabled={!onSharingSettings}
+        accessibilityRole="button"
+        accessibilityLabel="Sharing Settings"
+        testID="sharing-settings-button"
+      >
+        <Text style={styles.sharingButtonText}>
+          Sharing Settings
         </Text>
       </Pressable>
 
@@ -132,6 +148,22 @@ const styles = StyleSheet.create({
   },
   disabledButton: {
     opacity: 0.5,
+  },
+
+  // Sharing Settings button styles
+  sharingButton: {
+    backgroundColor: '#14233D',
+    borderRadius: 14,
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 24,
+  },
+
+  sharingButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
   },
 });
 

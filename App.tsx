@@ -20,6 +20,7 @@ import RegisterScreen from './src/screens/RegisterScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DriverDashboard from './src/screens/DriverDashboard';
 import ActiveTripScreen from './src/screens/ActiveTripScreen';
+import SharingSettingsScreen from './src/screens/SharingSettingsScreen';
 import LogoutButton from './src/components/LogoutButton';
 import { TripRecordingService } from './src/services/TripRecordingService';
 import type { LocationTrackingError } from './src/services/TripLocationTracker';
@@ -35,6 +36,9 @@ function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
+
+  // US11: Sharing Settings navigation.
+  const [showSharingSettings, setShowSharingSettings] = useState(false);
 
   // Maintain one recording service instance.
   const [tripService] = useState(() => new TripRecordingService());
@@ -64,6 +68,7 @@ function App() {
 
         if (event === 'SIGNED_OUT') {
           setShowRegister(false);
+          setShowSharingSettings(false);
 
           if (tripService.getStatus() === 'recording') {
             tripService.stopTrip();
@@ -242,11 +247,17 @@ function App() {
                   : locationError
               }
             />
+          ) : showSharingSettings ? (
+            // US11: Driver Sharing Settings screen.
+            <SharingSettingsScreen
+              onBack={() => setShowSharingSettings(false)}
+            />
           ) : (
             <>
               <DriverDashboard
                 onStartTrip={handleStartTrip}
                 isStartingTrip={isStartingTrip}
+                onSharingSettings={() => setShowSharingSettings(true)}
               />
 
               <LogoutButton supabase={supabase} />
