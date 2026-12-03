@@ -4,12 +4,16 @@ import type { LocationSample } from './TripLocationTracker';
 export type RecordingStatus = 'idle' | 'recording' | 'stopped';
 
 export interface TripSession {
+  tripId: string;
   startedAt: number;
   endedAt?: number;
 }
 
 export interface DrivingSample extends LocationSample {
+  sequenceNo: number;
   accelerationMetersPerSecondSquared: number | null;
+  roadSpeedLimitKmh: number | null;
+  speedLimitSource: string | null;
 }
 
 export class TripRecordingManager {
@@ -25,7 +29,7 @@ export class TripRecordingManager {
     return this.session ? { ...this.session } : null;
   }
 
-  startTrip(): void {
+  startTrip(tripId: string): void {
     if (this.status !== 'idle') {
       throw new Error('A trip is already active or awaiting processing.');
     }
@@ -33,6 +37,7 @@ export class TripRecordingManager {
     // Initialize the recording session and its measurements.
     this.samples = [];
     this.session = {
+      tripId,
       startedAt: Date.now(),
     };
 
@@ -90,7 +95,10 @@ export class TripRecordingManager {
     // Store the GPS reading with its calculated acceleration.
     this.samples.push({
       ...sample,
+       sequenceNo: this.samples.length,
       accelerationMetersPerSecondSquared: acceleration,
+       roadSpeedLimitKmh: null,
+       speedLimitSource: null,
     });
   }
 
