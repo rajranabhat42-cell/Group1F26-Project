@@ -1,5 +1,5 @@
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -96,7 +96,7 @@ function App() {
   const signedInDriverRef = useRef<string | null>(null);
 
   // Reset the current recording interface on account changes.
-  const resetTripInterface = () => {
+  const resetTripInterface = useCallback(() => {
     if (tripService.getStatus() === 'recording') {
       tripService.stopTrip();
     }
@@ -116,7 +116,7 @@ function App() {
     setLocationError(null);
     setLocationDisabled(false);
     setRestoredUserId(null);
-  };
+  }, [tripService]);
 
   // Authentication handling.
   useEffect(() => {
@@ -155,7 +155,7 @@ function App() {
     return () => {
       subscription.unsubscribe();
     };
-  }, [tripService]);
+  }, [resetTripInterface]);
 
   // Recover a pending or interrupted trip after reopening.
   useEffect(() => {
@@ -208,7 +208,7 @@ function App() {
       }
     };
 
-    void restorePendingTrip();
+    restorePendingTrip();
 
     return () => {
       cancelled = true;
@@ -216,7 +216,7 @@ function App() {
   }, [session?.user.id, tripService]);
 
   // Save an ordered local snapshot during recording.
-  const saveRecordingCheckpoint = (
+  const saveRecordingCheckpoint = useCallback((
     driverId: string,
   ): Promise<void> => {
     const tripId = activeTripIdRef.current;
@@ -250,7 +250,7 @@ function App() {
     checkpointWritesRef.current = nextWrite;
 
     return nextWrite;
-  };
+  }, [tripService]);
 
   // Refresh the timer during recording.
   useEffect(() => {
@@ -280,7 +280,7 @@ function App() {
         return;
       }
 
-      void saveRecordingCheckpoint(driverId).catch(error => {
+      saveRecordingCheckpoint(driverId).catch(error => {
         console.warn('Recording checkpoint failed:', error);
       });
     }, 2000);
@@ -288,7 +288,7 @@ function App() {
     return () => {
       clearInterval(interval);
     };
-  }, [tripStatus, session?.user.id, tripService]);
+  }, [tripStatus, session?.user.id, tripService, saveRecordingCheckpoint]);
 
   // Monitor Android Location availability.
   useEffect(() => {
@@ -330,10 +330,10 @@ function App() {
     };
 
     // Check immediately while recording.
-    void checkLocation();
+    checkLocation();
 
     const interval = setInterval(() => {
-      void checkLocation();
+      checkLocation();
     }, 5000);
 
     // Check again after returning from Android Settings.
@@ -341,7 +341,7 @@ function App() {
       'change',
       nextState => {
         if (nextState === 'active') {
-          void checkLocation();
+          checkLocation();
         }
       },
     );
@@ -489,7 +489,7 @@ function App() {
     // GPS permission loss automatically stops the service.
     // Save whatever data was collected as an incomplete trip.
     if (tripService.getStatus() === 'stopped') {
-      void finishAndSaveTrip('incomplete');
+      finishAndSaveTrip('incomplete');
     }
   };
 
@@ -568,7 +568,7 @@ function App() {
       // Create an initial local backup.
       try {
         await saveRecordingCheckpoint(driverId);
-      } catch (error) {
+      } catch {
         if (tripService.getStatus() === 'recording') {
           tripService.stopTrip();
         }
@@ -612,7 +612,7 @@ function App() {
 
     tripService.stopTrip();
 
-    void finishAndSaveTrip('stopped');
+    finishAndSaveTrip('stopped');
   };
 
   // Retry using the original trip UUID and recording status.
