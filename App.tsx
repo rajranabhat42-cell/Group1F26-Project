@@ -1,4 +1,4 @@
-
+import TripEventsScreen from './src/screens/TripEventsScreen';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -43,6 +43,7 @@ function App() {
     useState<TripDisplayStatus>('idle');
 
   const [isStartingTrip, setIsStartingTrip] = useState(false);
+  const [reviewTripId, setReviewTripId] = useState<string | null>(null);
   const [elapsedMilliseconds, setElapsedMilliseconds] = useState(0);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [locationDisabled, setLocationDisabled] = useState(false);
@@ -185,7 +186,10 @@ function App() {
       }
 
       // Check permissions and start the GPS watcher.
-      await tripService.startTrip(handleGpsError);
+      await tripService.startTrip(
+        session!.user.id,
+       handleGpsError,
+      );
 
       setElapsedMilliseconds(tripService.getElapsedTime());
       setTripStatus('recording');
@@ -201,17 +205,18 @@ function App() {
     }
   };
 
-  const handleStopTrip = () => {
+  const handleStopTrip = async () => {
     if (tripService.getStatus() !== 'recording') {
       return;
     }
 
     try {
       // Stop collecting new GPS measurements.
-      tripService.stopTrip();
+      await tripService.stopTrip();
 
       setElapsedMilliseconds(tripService.getElapsedTime());
       setTripStatus('stopped');
+      setReviewTripId(tripService.getSession()?.tripId ?? null);
     } catch {
       Alert.alert(
         'Unable to Stop Trip',
@@ -224,14 +229,19 @@ function App() {
     <SafeAreaProvider>
       <StatusBar barStyle="dark-content" />
 
-      <SafeAreaView
-        style={styles.container}
-        edges={['top']}
-      >
+      <SafeAreaView style={styles.container} edges={['top']}>
         {!ready ? (
           <ActivityIndicator size="large" />
         ) : session ? (
-          tripStatus !== 'idle' ? (
+          reviewTripId ? (
+            <TripEventsScreen
+              tripId={reviewTripId}
+              onClose={() => {
+                setReviewTripId(null);
+                setTripStatus('idle');
+              }}
+            />
+          ) : tripStatus !== 'idle' ? (
             <ActiveTripScreen
               elapsedMilliseconds={elapsedMilliseconds}
               status={tripStatus}

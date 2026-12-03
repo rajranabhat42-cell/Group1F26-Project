@@ -14,7 +14,7 @@ export interface DetectedDrivingEvent {
   measuredValue: number;
   unit: string;
   threshold: number;
-   sequenceNo: number;
+  sequenceNo: number;
   speedLimitKmh: number | null;
 }
 
@@ -32,25 +32,20 @@ export class EventDetectionService {
         sample.speedMetersPerSecond !== null &&
         Number.isFinite(sample.speedMetersPerSecond) &&
         sample.speedMetersPerSecond >= 0
-      )
-    {
+      ) {
         const speedKmh = sample.speedMetersPerSecond * 3.6;
-
-        // Speeding requires a valid speed limit
-        const roadSpeedLimitKmh =  sample.roadSpeedLimitKmh;
+        const roadSpeedLimitKmh = sample.roadSpeedLimitKmh;
         const speedLimitSource = sample.speedLimitSource;
-        // Checks for valid speed-limit data and speeding above 10 km/h.
+
+        // Speeding requires a valid speed limit and source
         if (
           roadSpeedLimitKmh !== null &&
           Number.isFinite(roadSpeedLimitKmh) &&
           roadSpeedLimitKmh > 0 &&
           typeof speedLimitSource === 'string' &&
           speedLimitSource.trim().length > 0 &&
-          sample.speedMetersPerSecond >
-          (roadSpeedLimitKmh + this.SPEEDING_THRESHOLD_KMH) / 3.6
-        )
-        // Records the detected speeding event.
-         {
+          speedKmh > roadSpeedLimitKmh + this.SPEEDING_THRESHOLD_KMH
+        ) {
           events.push({
             eventType: 'speeding',
             timestamp: sample.timestamp,
@@ -59,8 +54,9 @@ export class EventDetectionService {
             measuredValue: speedKmh,
             unit: 'km/h',
             threshold: roadSpeedLimitKmh + this.SPEEDING_THRESHOLD_KMH,
-              sequenceNo: sample.sequenceNo,
-            speedLimitKmh: roadSpeedLimitKmh,        });
+            sequenceNo: sample.sequenceNo,
+            speedLimitKmh: roadSpeedLimitKmh,
+          });
         }
       }
 

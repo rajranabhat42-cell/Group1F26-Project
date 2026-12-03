@@ -1,3 +1,4 @@
+
 import { supabase } from '../supabase';
 import { EventDetectionService } from './EventDetectionService';
 import type { DrivingSample } from './TripRecordingManager';
@@ -13,10 +14,10 @@ const detector = new EventDetectionService();
 export async function processTripEvents(
   tripId: string,
 ): Promise<ProcessResult> {
-  // 1. Get the trip (also gives us the driver id)
+  // 1. Load the trip and verify that it exists.
   const { data: trip, error: tripError } = await supabase
     .from('trips')
-    .select('id, driver_id')
+    .select('id')
     .eq('id', tripId)
     .single();
 
@@ -24,7 +25,7 @@ export async function processTripEvents(
     throw new Error('Could not load this trip.');
   }
 
-  // 2. Get the saved measurements
+  // 2. Load the saved measurements.
   const { data: rows, error: samplesError } = await supabase
     .from('trip_samples')
     .select('*')
@@ -39,12 +40,12 @@ export async function processTripEvents(
     return { status: 'no_samples' };
   }
 
-  // Need at least 2 points to measure acceleration
+  // At least two measurements are required.
   if (rows.length < 2) {
     return { status: 'insufficient_data' };
   }
 
-  // 3. Change database rows into the shape the detector uses
+  // 3. Convert database rows into the detector's sample format.
   const samples: DrivingSample[] = rows.map(r => ({
     sequenceNo: r.sequence_no,
     timestamp: new Date(r.recorded_at).getTime(),
@@ -58,31 +59,33 @@ export async function processTripEvents(
     speedLimitSource: r.speed_limit_source,
   }));
 
-  // 4. Find the events
+  // 4. Detect driving events.
   const events = detector.detectEvents(samples);
 
+  // 5. Return when no events are detected.
   if (events.length === 0) {
     return { status: 'no_events' };
   }
 
-  // 5. Save them. Same trip run again = no duplicates
+  // 6. Save detected events.
+  // The unique constraint prevents duplicate events when
+  // the same trip is processed more than once.
   const { error: saveError } = await supabase
-    .from('driving_events')
+    .from('trip_events')
     .upsert(
-      events.map(e => ({
+      events.map(event => ({
         trip_id: tripId,
-        driver_id: trip.driver_id,
-        event_type: e.eventType,
-        event_time: new Date(e.timestamp).toISOString(),
-        sequence_no: e.sequenceNo,
-        latitude: e.latitude,
-        longitude: e.longitude,
-        measured_value: e.measuredValue,
-        unit: e.unit,
-        speed_limit_kmh: e.speedLimitKmh,
+        sample_sequence_no: event.sequenceNo,
+        event_type: event.eventType,
+        occurred_at: new Date(event.timestamp).toISOString(),
+        latitude: event.latitude,
+        longitude: event.longitude,
+        measured_value: event.measuredValue,
+        unit: event.unit,
+        threshold: event.threshold,
       })),
       {
-        onConflict: 'trip_id,event_type,sequence_no',
+        onConflict: 'trip_id,sample_sequence_no,event_type',
         ignoreDuplicates: true,
       },
     );
@@ -91,5 +94,8 @@ export async function processTripEvents(
     throw new Error(`Could not save events: ${saveError.message}`);
   }
 
-  return { status: 'processed', eventCount: events.length };
+  return {
+    status: 'processed',
+    eventCount: events.length,
+  };
 }

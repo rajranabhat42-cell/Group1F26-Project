@@ -6,9 +6,7 @@ describe('EventDetectionService', () => {
   const service = new EventDetectionService();
 
   const createSample = (
-    overrides: Partial<DrivingSample> & {
-      roadSpeedLimitKmh?: number | null;
-    } = {},
+    overrides: Partial<DrivingSample>  = {},
   ): DrivingSample => ({
     timestamp: 1000,
     latitude: 43.5,
@@ -16,7 +14,11 @@ describe('EventDetectionService', () => {
     speedMetersPerSecond: 20,
     accuracyMeters: 5,
     accelerationMetersPerSecondSquared: 0,
+    roadSpeedLimitKmh: null,
+    speedLimitSource: null,
     ...overrides,
+     sequenceNo: overrides.sequenceNo ?? 0,
+
   });
 
   beforeEach(() => {
@@ -27,6 +29,7 @@ describe('EventDetectionService', () => {
     const sample = createSample({
       speedMetersPerSecond: 31 / 3.6,
       roadSpeedLimitKmh: 20,
+      speedLimitSource: 'OSM',
     });
 
     const events = service.detectEvents([sample]);
@@ -71,6 +74,8 @@ describe('EventDetectionService', () => {
   test('does not detect speeding when speed limit is missing', () => {
     const sample = createSample({
       speedMetersPerSecond: 40,
+      roadSpeedLimitKmh: null,
+      speedLimitSource: null,
     });
 
     const events = service.detectEvents([sample]);

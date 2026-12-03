@@ -1,3 +1,4 @@
+
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,17 +14,18 @@ import { processTripEvents } from '../services/DrivingEventService';
 type Props = {
   tripId?: string;
   route?: { params?: { tripId?: string } };
+  onClose?: () => void;
 };
 
 type EventRow = {
   id: string;
   event_type: 'speeding' | 'harsh_braking' | 'rapid_acceleration';
-  event_time: string;
+  occurred_at: string;
   latitude: number | null;
   longitude: number | null;
   measured_value: number;
   unit: string;
-  speed_limit_kmh: number | null;
+  threshold: number;
 };
 
 type Message = 'insufficient' | null;
@@ -34,7 +36,21 @@ const LABELS = {
   rapid_acceleration: 'Rapid acceleration',
 } as const;
 
-export default function TripEventsScreen({ tripId, route }: Props) {
+const COLORS = {
+  white: '#FFFFFF',
+  background: '#F5F7FA',
+  navy: '#14233D',
+  orange: '#FF6B20',
+  red: '#B3261E',
+  yellowBg: '#FFF4D6',
+  yellowText: '#7A5B00',
+};
+
+export default function TripEventsScreen({
+  tripId,
+  route,
+  onClose,
+}: Props) {
   const id = tripId ?? route?.params?.tripId;
 
   const [loading, setLoading] = useState(true);
@@ -45,6 +61,7 @@ export default function TripEventsScreen({ tripId, route }: Props) {
 
   const load = useCallback(async () => {
     if (!id) {
+      setEvents([]);
       setError('No trip was selected.');
       setLoading(false);
       return;
@@ -53,59 +70,75 @@ export default function TripEventsScreen({ tripId, route }: Props) {
     try {
       setLoading(true);
       setError(null);
+      setEvents([]);
       setMessage(null);
+      setNoSpeedLimit(false);
 
-      // 1. Who is logged in?
-      const { data: userData } = await supabase.auth.getUser();
-      const user = userData.user;
-      if (!user) {
+      // 1. Check the logged-in driver.
+      const { data: userData, error: userError } =
+        await supabase.auth.getUser();
+
+      if (userError || !userData.user) {
         throw new Error('Please log in again.');
       }
 
-      // 2. Make sure this trip belongs to this driver
-      const { data: trip } = await supabase
+      // 2. Verify that the selected trip belongs to this driver.
+      const { data: trip, error: tripError } = await supabase
         .from('trips')
         .select('id')
         .eq('id', id)
-        .eq('driver_id', user.id)
+        .eq('driver_id', userData.user.id)
         .maybeSingle();
 
-      if (!trip) {
+      if (tripError || !trip) {
         throw new Error('This trip could not be found.');
       }
 
-      // 3. Find and save the events (safe to run again)
+      // 3. Detect and save events for this trip.
       const result = await processTripEvents(id);
+
       if (
         result.status === 'no_samples' ||
         result.status === 'insufficient_data'
       ) {
         setMessage('insufficient');
-        setEvents([]);
         return;
       }
 
-      // 4. Load the saved events, oldest first
+      // 4. Retrieve saved events in chronological order.
       const { data: rows, error: eventsError } = await supabase
-        .from('driving_events')
+        .from('trip_events')
         .select('*')
         .eq('trip_id', id)
-        .order('event_time', { ascending: true });
+        .order('occurred_at', { ascending: true });
 
       if (eventsError) {
-        throw new Error('Could not load driving events.');
+        throw new Error(
+          `Could not load driving events: ${eventsError.message}`,
+        );
       }
+
       setEvents((rows ?? []) as EventRow[]);
 
-      // 5. Is there any speed-limit data at all?
-      const { count } = await supabase
+      // 5. Check whether valid speed-limit measurements are available.
+      const { count, error: countError } = await supabase
         .from('trip_samples')
         .select('id', { count: 'exact', head: true })
         .eq('trip_id', id)
         .not('road_speed_limit_kmh', 'is', null);
+
+      if (countError) {
+        throw new Error(
+          `Could not check speed-limit availability: ${countError.message}`,
+        );
+      }
+
       setNoSpeedLimit((count ?? 0) === 0);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong.');
+      setEvents([]);
+      setError(
+        e instanceof Error ? e.message : 'Something went wrong.',
+      );
     } finally {
       setLoading(false);
     }
@@ -116,7 +149,7 @@ export default function TripEventsScreen({ tripId, route }: Props) {
   }, [load]);
 
   const count = (type: EventRow['event_type']) =>
-    events.filter(e => e.event_type === type).length;
+    events.filter(event => event.event_type === type).length;
 
   if (loading) {
     return (
@@ -131,22 +164,36 @@ export default function TripEventsScreen({ tripId, route }: Props) {
     return (
       <View style={styles.center}>
         <Text style={styles.errorText}>{error}</Text>
+
         <TouchableOpacity style={styles.button} onPress={load}>
           <Text style={styles.buttonText}>Try again</Text>
         </TouchableOpacity>
+
+        {onClose && (
+          <TouchableOpacity
+            style={styles.secondaryButton}
+            onPress={onClose}
+          >
+            <Text style={styles.secondaryButtonText}>Done</Text>
+          </TouchableOpacity>
+        )}
       </View>
     );
   }
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={styles.content}
+    >
       <Text style={styles.title}>Driving events</Text>
 
       {message === 'insufficient' && (
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Not enough trip data</Text>
           <Text style={styles.muted}>
-            This trip does not have enough measurements to check for events.
+            This trip does not have enough saved measurements to check
+            for driving events. At least two measurements are required.
           </Text>
         </View>
       )}
@@ -154,21 +201,27 @@ export default function TripEventsScreen({ tripId, route }: Props) {
       {message === null && (
         <>
           <View style={styles.countRow}>
-            {(['speeding', 'harsh_braking', 'rapid_acceleration'] as const).map(
-              t => (
-                <View key={t} style={styles.countCard}>
-                  <Text style={styles.countNumber}>{count(t)}</Text>
-                  <Text style={styles.countLabel}>{LABELS[t]}</Text>
-                </View>
-              ),
-            )}
+            {(
+              [
+                'speeding',
+                'harsh_braking',
+                'rapid_acceleration',
+              ] as const
+            ).map(type => (
+              <View key={type} style={styles.countCard}>
+                <Text style={styles.countNumber}>{count(type)}</Text>
+                <Text style={styles.countLabel}>
+                  {LABELS[type]}
+                </Text>
+              </View>
+            ))}
           </View>
 
           {noSpeedLimit && (
             <View style={styles.warning}>
               <Text style={styles.warningText}>
-                Speed-limit data is not available for this trip, so speeding
-                could not be checked.
+                Speed-limit data is unavailable for this trip.
+                Speeding could not be evaluated reliably.
               </Text>
             </View>
           )}
@@ -177,29 +230,37 @@ export default function TripEventsScreen({ tripId, route }: Props) {
             <View style={styles.card}>
               <Text style={styles.cardTitle}>No events detected</Text>
               <Text style={styles.muted}>
-                No speeding, harsh braking or rapid acceleration was found on
-                this trip.
+                No speeding, harsh braking or rapid acceleration
+                events were detected using the available measurements.
               </Text>
             </View>
           ) : (
-            events.map(e => (
-              <View key={e.id} style={styles.card}>
-                <Text style={styles.cardTitle}>{LABELS[e.event_type]}</Text>
-                <Text style={styles.line}>
-                  Time: {new Date(e.event_time).toLocaleTimeString()}
+            events.map(event => (
+              <View key={event.id} style={styles.card}>
+                <Text style={styles.cardTitle}>
+                  {LABELS[event.event_type]}
                 </Text>
+
                 <Text style={styles.line}>
-                  Measured: {e.measured_value.toFixed(1)} {e.unit}
+                  Time:{' '}
+                  {new Date(event.occurred_at).toLocaleString()}
                 </Text>
-                {e.speed_limit_kmh !== null && (
-                  <Text style={styles.line}>
-                    Speed limit: {e.speed_limit_kmh} km/h
-                  </Text>
-                )}
+
+                <Text style={styles.line}>
+                  Measured: {event.measured_value.toFixed(1)}{' '}
+                  {event.unit}
+                </Text>
+
+                <Text style={styles.line}>
+                  Detection threshold: {event.threshold}{' '}
+                  {event.unit}
+                </Text>
+
                 <Text style={styles.line}>
                   Location:{' '}
-                  {e.latitude !== null && e.longitude !== null
-                    ? `${e.latitude.toFixed(5)}, ${e.longitude.toFixed(5)}`
+                  {event.latitude !== null &&
+                  event.longitude !== null
+                    ? `${event.latitude.toFixed(5)}, ${event.longitude.toFixed(5)}`
                     : 'Not available'}
                 </Text>
               </View>
@@ -207,23 +268,25 @@ export default function TripEventsScreen({ tripId, route }: Props) {
           )}
         </>
       )}
+
+      {onClose && (
+        <TouchableOpacity style={styles.button} onPress={onClose}>
+          <Text style={styles.buttonText}>Done</Text>
+        </TouchableOpacity>
+      )}
     </ScrollView>
   );
 }
 
-const COLORS = {
-  white: '#FFFFFF',
-  background: '#F5F7FA',
-  navy: '#14233D',
-  orange: '#FF6B20',
-  red: '#B3261E',
-  yellowBg: '#FFF4D6',
-  yellowText: '#7A5B00',
-};
-
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: COLORS.background },
-  content: { padding: 16, paddingBottom: 40 },
+  screen: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  content: {
+    padding: 16,
+    paddingBottom: 40,
+  },
   center: {
     flex: 1,
     alignItems: 'center',
@@ -231,8 +294,17 @@ const styles = StyleSheet.create({
     padding: 24,
     backgroundColor: COLORS.background,
   },
-  title: { fontSize: 24, fontWeight: '700', color: COLORS.navy, marginBottom: 12 },
-  countRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  title: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: COLORS.navy,
+    marginBottom: 12,
+  },
+  countRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
   countCard: {
     flex: 1,
     backgroundColor: COLORS.white,
@@ -240,30 +312,75 @@ const styles = StyleSheet.create({
     padding: 12,
     alignItems: 'center',
   },
-  countNumber: { fontSize: 24, fontWeight: '700', color: COLORS.orange },
-  countLabel: { fontSize: 12, color: COLORS.navy, textAlign: 'center' },
+  countNumber: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: COLORS.orange,
+  },
+  countLabel: {
+    fontSize: 12,
+    color: COLORS.navy,
+    textAlign: 'center',
+  },
   card: {
     backgroundColor: COLORS.white,
     borderRadius: 12,
     padding: 14,
     marginBottom: 10,
   },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: COLORS.navy, marginBottom: 4 },
-  line: { fontSize: 14, color: COLORS.navy, marginTop: 2 },
-  muted: { fontSize: 14, color: '#5B6678', marginTop: 4 },
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.navy,
+    marginBottom: 4,
+  },
+  line: {
+    fontSize: 14,
+    color: COLORS.navy,
+    marginTop: 2,
+  },
+  muted: {
+    fontSize: 14,
+    color: '#5B6678',
+    marginTop: 4,
+  },
   warning: {
     backgroundColor: COLORS.yellowBg,
     borderRadius: 12,
     padding: 12,
     marginBottom: 12,
   },
-  warningText: { color: COLORS.yellowText, fontSize: 14 },
-  errorText: { color: COLORS.red, fontSize: 16, textAlign: 'center', marginBottom: 16 },
+  warningText: {
+    color: COLORS.yellowText,
+    fontSize: 14,
+  },
+  errorText: {
+    color: COLORS.red,
+    fontSize: 16,
+    textAlign: 'center',
+    marginBottom: 16,
+  },
   button: {
     backgroundColor: COLORS.orange,
     borderRadius: 12,
     paddingVertical: 12,
     paddingHorizontal: 24,
+    alignItems: 'center',
+    marginTop: 12,
   },
-  buttonText: { color: COLORS.white, fontWeight: '700', fontSize: 16 },
+  buttonText: {
+    color: COLORS.white,
+    fontWeight: '700',
+    fontSize: 16,
+  },
+  secondaryButton: {
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    marginTop: 8,
+  },
+  secondaryButtonText: {
+    color: COLORS.navy,
+    fontWeight: '700',
+    fontSize: 16,
+  },
 });
