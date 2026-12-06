@@ -29,6 +29,7 @@ type DriverDashboardProps = {
   tripHistoryError?: string | null;
   onSelectTrip?: (trip: TripHistoryItem) => void;
   onRetryTrips?: () => void;
+  onSharingSettings?: () => void;
 };
 
 function DriverDashboard({
@@ -39,6 +40,7 @@ function DriverDashboard({
   tripHistoryError = null,
   onSelectTrip,
   onRetryTrips,
+  onSharingSettings,
 }: DriverDashboardProps) {
 
   // Display newest trips first.
@@ -82,6 +84,20 @@ function DriverDashboard({
           {isStartingTrip
             ? 'Starting Trip...'
             : 'Start Trip'}
+        </Text>
+      </Pressable>
+
+      {/* Sharing Settings navigation */}
+      <Pressable
+        style={styles.sharingButton}
+        onPress={onSharingSettings}
+        disabled={!onSharingSettings}
+        accessibilityRole="button"
+        accessibilityLabel="Sharing Settings"
+        testID="sharing-settings-button"
+      >
+        <Text style={styles.sharingButtonText}>
+          Sharing Settings
         </Text>
       </Pressable>
 
@@ -297,6 +313,22 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#14233D',
+      },
+
+  // Sharing Settings button styles
+  sharingButton: {
+    backgroundColor: '#14233D',
+    borderRadius: 14,
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 24,
+  },
+
+  sharingButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
   },
 });
 
