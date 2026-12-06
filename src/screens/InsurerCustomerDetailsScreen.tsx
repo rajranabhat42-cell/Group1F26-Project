@@ -1,5 +1,5 @@
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -28,63 +28,47 @@ export default function InsurerCustomerDetailsScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Prevent an older request from updating the screen.
+  const requestId = useRef(0);
+
   const loadDetails = useCallback(async () => {
-    // Clear old details before every request.
+    const currentRequest = ++requestId.current;
+
+    // Clear old information before every request.
     setDetails(null);
     setError(null);
     setLoading(true);
 
     try {
       const result = await getInsurerCustomerDetails(driverId);
-      setDetails(result);
+
+      if (currentRequest === requestId.current) {
+        setDetails(result);
+      }
     } catch (err) {
-      setDetails(null);
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to load customer details.',
-      );
+      if (currentRequest === requestId.current) {
+        setDetails(null);
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load customer details.',
+        );
+      }
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) {
+        setLoading(false);
+      }
     }
   }, [driverId]);
 
   useEffect(() => {
-    let active = true;
-
-    const load = async () => {
-      setDetails(null);
-      setError(null);
-      setLoading(true);
-
-      try {
-        const result = await getInsurerCustomerDetails(driverId);
-
-        if (active) {
-          setDetails(result);
-        }
-      } catch (err) {
-        if (active) {
-          setDetails(null);
-          setError(
-            err instanceof Error
-              ? err.message
-              : 'Unable to load customer details.',
-          );
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    };
-
-    load();
+    loadDetails();
 
     return () => {
-      active = false;
+      // Invalidate any request still running when the screen changes.
+      requestId.current += 1;
     };
-  }, [driverId]);
+  }, [loadDetails]);
 
   const formatDate = (value: string | null) => {
     if (!value) {
@@ -99,7 +83,9 @@ export default function InsurerCustomerDetailsScreen({
   };
 
   const formatDistance = (value: number | null) => {
-    return value === null ? 'Not available' : `${value.toFixed(2)} km`;
+    return value === null
+      ? 'Not available'
+      : `${value.toFixed(2)} km`;
   };
 
   const formatDuration = (value: number | null) => {
@@ -120,7 +106,9 @@ export default function InsurerCustomerDetailsScreen({
     return (
       <View style={styles.center}>
         <ActivityIndicator size="large" color="#2563eb" />
-        <Text style={styles.message}>Loading customer details...</Text>
+        <Text style={styles.message}>
+          Loading customer details...
+        </Text>
       </View>
     );
   }
@@ -129,12 +117,16 @@ export default function InsurerCustomerDetailsScreen({
     return (
       <View style={styles.container}>
         {onBack && (
-          <TouchableOpacity onPress={onBack} style={styles.backButton}>
+          <TouchableOpacity
+            onPress={onBack}
+            style={styles.backButton}
+          >
             <Text style={styles.backText}>← Back</Text>
           </TouchableOpacity>
         )}
 
         <Text style={styles.heading}>Customer Details</Text>
+
         <Text style={styles.error}>
           {error || 'Customer details are unavailable.'}
         </Text>
@@ -152,15 +144,22 @@ export default function InsurerCustomerDetailsScreen({
   return (
     <ScrollView style={styles.container}>
       {onBack && (
-        <TouchableOpacity onPress={onBack} style={styles.backButton}>
+        <TouchableOpacity
+          onPress={onBack}
+          style={styles.backButton}
+        >
           <Text style={styles.backText}>← Back</Text>
         </TouchableOpacity>
       )}
 
-      <Text style={styles.heading}>Customer Driving Information</Text>
+      <Text style={styles.heading}>
+        Customer Driving Information
+      </Text>
 
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Customer Information</Text>
+        <Text style={styles.sectionTitle}>
+          Customer Information
+        </Text>
 
         <Text style={styles.label}>Name</Text>
         <Text style={styles.value}>
@@ -175,9 +174,10 @@ export default function InsurerCustomerDetailsScreen({
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Driving Score</Text>
+
         <Text style={styles.message}>
-          Score information is not available yet. It will be integrated
-          using the approved US09 scoring implementation.
+          Score information is not available yet. It will be
+          integrated using the approved US09 scoring implementation.
         </Text>
       </View>
 
@@ -185,11 +185,18 @@ export default function InsurerCustomerDetailsScreen({
         <Text style={styles.sectionTitle}>Trip History</Text>
 
         {details.trips.length === 0 ? (
-          <Text style={styles.message}>No trips available.</Text>
+          <Text style={styles.message}>
+            No trips available.
+          </Text>
         ) : (
           details.trips.map((trip, index) => (
-            <View key={`${trip.start_time}-${index}`} style={styles.trip}>
-              <Text style={styles.tripTitle}>Trip {index + 1}</Text>
+            <View
+              key={`${trip.start_time}-${index}`}
+              style={styles.trip}
+            >
+              <Text style={styles.tripTitle}>
+                Trip {index + 1}
+              </Text>
 
               <Text style={styles.label}>Start</Text>
               <Text style={styles.value}>
