@@ -164,6 +164,8 @@ function App() {
     return () => {
       subscription.unsubscribe();
     };
+    // Subscribe once. Adding the reset helper would resubscribe every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tripService]);
 
   // Load only the signed-in driver's trips. Reloads after a new save.
@@ -336,6 +338,8 @@ function App() {
     return () => {
       clearInterval(interval);
     };
+    // The checkpoint helper reads refs, so the interval does not need to restart.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tripStatus, session?.user.id, tripService]);
 
   // Monitor Android Location availability.
@@ -616,7 +620,7 @@ function App() {
       // Create an initial local backup.
       try {
         await saveRecordingCheckpoint(driverId);
-      } catch (error) {
+      } catch {
         if (tripService.getStatus() === 'recording') {
           tripService.stopTrip();
         }
