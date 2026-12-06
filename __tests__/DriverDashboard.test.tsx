@@ -5,6 +5,15 @@
  * Description: Tests the driver trip history interface.
  */
 
+ jest.mock('../src/supabase', () => ({
+  supabase: {
+    auth: {
+      getUser: jest.fn(),
+    },
+    from: jest.fn(),
+  },
+}));
+
 import React from 'react';
 import ReactTestRenderer, {
   act,

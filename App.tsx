@@ -50,6 +50,12 @@ const LOCATION_DISABLED_MESSAGE =
 function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [selectedTrip, setSelectedTrip] = useState<TripHistoryItem | null>(null);
+  const [history, setHistory] = useState<{
+    driverId: string;
+    trips: TripHistoryItem[];
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
   const [ready, setReady] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
 
@@ -97,6 +103,7 @@ function App() {
   // Reset the current recording interface on account changes.
   const resetTripInterface = () => {
     setSelectedTrip(null);
+    setHistory(null);
     if (tripService.getStatus() === 'recording') {
       tripService.stopTrip();
     }
@@ -155,6 +162,46 @@ function App() {
       subscription.unsubscribe();
     };
   }, [tripService]);
+
+  // US07: Load only the signed-in driver's trips.
+  useEffect(() => {
+    const driverId = session?.user.id;
+    if (!driverId) {
+      setHistory(null);
+      setSelectedTrip(null);
+      return;
+    }
+    if (tripStatus !== 'idle') return;
+
+    let cancelled = false;
+    setHistory({ driverId, trips: [], loading: true, error: null });
+
+    const loadHistory = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('trips')
+          .select('id,start_time,end_time,distance_km')
+          .eq('driver_id', driverId)
+          .order('start_time', { ascending: false });
+        if (error) throw new Error(error.message);
+        if (cancelled) return;
+        const trips: TripHistoryItem[] = (data ?? []).map(row => ({
+          id: row.id,
+          startedAt: row.start_time,
+          endedAt: row.end_time,
+          distanceKm: row.distance_km === null ? null : Number(row.distance_km),
+        }));
+        setHistory({ driverId, trips, loading: false, error: null });
+      } catch (error) {
+        if (!cancelled) {
+          setHistory({ driverId, trips: [], loading: false,
+            error: error instanceof Error ? error.message : 'Unable to load trips.' });
+        }
+      }
+    };
+    void loadHistory();
+    return () => { cancelled = true; };
+  }, [session?.user.id, tripStatus]);
 
   // Recover a pending or interrupted trip after reopening.
   useEffect(() => {
@@ -733,6 +780,9 @@ function App() {
               <DriverDashboard
                 onStartTrip={handleStartTrip}
                 isStartingTrip={isStartingTrip}
+                trips={history?.driverId === session.user.id ? history.trips : []}
+                isLoadingTrips={!history || history.driverId !== session.user.id || history.loading}
+                tripHistoryError={history?.driverId === session.user.id ? history.error : null}
                 onSelectTrip={setSelectedTrip}
               />
 

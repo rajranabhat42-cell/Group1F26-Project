@@ -6,6 +6,15 @@
  * route display and navigation.
  */
 
+ jest.mock('../src/supabase', () => ({
+  supabase: {
+    auth: {
+      getUser: jest.fn(),
+    },
+    from: jest.fn(),
+  },
+}));
+
 import React from 'react';
 import ReactTestRenderer, {
   act,

@@ -5,6 +5,15 @@
  * Description: Tests trip history formatting.
  */
 
+ jest.mock('../src/supabase', () => ({
+  supabase: {
+    auth: {
+      getUser: jest.fn(),
+    },
+    from: jest.fn(),
+  },
+}));
+
 import {
   formatTripDuration,
   formatTripDistance,
