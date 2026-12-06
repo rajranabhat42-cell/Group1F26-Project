@@ -236,4 +236,56 @@ describe('TripDetailsScreen', () => {
     expect(getOutput()).toContain('Unavailable');
     expect(getOutput()).toContain('Incomplete');
   });
+
+    test('calculates distance when saved distance is missing', () => {
+    renderDetails({
+      trip: {
+        ...trip,
+        distanceKm: null,
+      },
+      samples,
+    });
+
+    expect(getOutput()).toContain('0.14 km');
+  });
+
+  test('handles missing distance and GPS samples', () => {
+    renderDetails({
+      trip: {
+        ...trip,
+        distanceKm: null,
+      },
+      samples: [],
+    });
+
+    expect(getOutput()).toContain('Unavailable');
+  });
+
+  test('hides route while GPS samples are loading', () => {
+    const root = renderDetails({
+      samples,
+      isLoadingSamples: true,
+    });
+
+    expect(
+      root.findAllByProps({
+        testID: 'trip-route',
+      }),
+    ).toHaveLength(0);
+  });
+
+  test('hides route when GPS retrieval fails', () => {
+    const root = renderDetails({
+      samples,
+      samplesError: 'GPS retrieval failed.',
+    });
+
+    expect(
+      root.findAllByProps({
+        testID: 'trip-route',
+      }),
+    ).toHaveLength(0);
+  });
+
 });
+

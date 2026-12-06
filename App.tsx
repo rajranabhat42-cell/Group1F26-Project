@@ -21,7 +21,8 @@ import RegisterScreen from './src/screens/RegisterScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DriverDashboard from './src/screens/DriverDashboard';
 import TripDetailsScreen from './src/screens/TripDetailsScreen';
-import type { TripHistoryItem } from './src/services/TripHistoryService';
+import { getTripHistory, getTripSamples, type TripHistoryItem } from './src/services/TripHistoryService';
+import type { DrivingSample } from './src/services/TripRecordingManager';
 import ActiveTripScreen from './src/screens/ActiveTripScreen';
 import LogoutButton from './src/components/LogoutButton';
 import { TripRecordingService } from './src/services/TripRecordingService';
@@ -56,6 +57,15 @@ function App() {
     loading: boolean;
     error: string | null;
   } | null>(null);
+  const [sampleResult, setSampleResult] = useState<{
+    driverId: string;
+    tripId: string;
+    attempt: number;
+    samples: DrivingSample[];
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const [sampleAttempt, setSampleAttempt] = useState(0);
   const [ready, setReady] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
 
@@ -103,6 +113,7 @@ function App() {
   // Reset the current recording interface on account changes.
   const resetTripInterface = () => {
     setSelectedTrip(null);
+    setSampleResult(null);
     setHistory(null);
     if (tripService.getStatus() === 'recording') {
       tripService.stopTrip();
@@ -178,19 +189,8 @@ function App() {
 
     const loadHistory = async () => {
       try {
-        const { data, error } = await supabase
-          .from('trips')
-          .select('id,start_time,end_time,distance_km')
-          .eq('driver_id', driverId)
-          .order('start_time', { ascending: false });
-        if (error) throw new Error(error.message);
+        const trips = await getTripHistory();
         if (cancelled) return;
-        const trips: TripHistoryItem[] = (data ?? []).map(row => ({
-          id: row.id,
-          startedAt: row.start_time,
-          endedAt: row.end_time,
-          distanceKm: row.distance_km === null ? null : Number(row.distance_km),
-        }));
         setHistory({ driverId, trips, loading: false, error: null });
       } catch (error) {
         if (!cancelled) {
@@ -202,6 +202,43 @@ function App() {
     void loadHistory();
     return () => { cancelled = true; };
   }, [session?.user.id, tripStatus]);
+
+  // US07: Load GPS samples only for the selected driver's trip.
+  const selectedTripId = selectedTrip?.id;
+  const currentDriverId = session?.user.id;
+  const selectedTripOwned = !!selectedTripId &&
+    history?.driverId === currentDriverId &&
+    history?.trips.some(trip => trip.id === selectedTripId) === true;
+
+  useEffect(() => {
+    if (!currentDriverId || !selectedTripId || !selectedTripOwned || tripStatus !== 'idle') {
+      setSampleResult(null);
+      return;
+    }
+    let cancelled = false;
+    const key = { driverId: currentDriverId, tripId: selectedTripId, attempt: sampleAttempt };
+    setSampleResult({ ...key, samples: [], loading: true, error: null });
+    const loadSamples = async () => {
+      try {
+        const samples = await getTripSamples(selectedTripId);
+        if (!cancelled) {
+          setSampleResult({ ...key, samples, loading: false, error: null });
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setSampleResult({ ...key, samples: [], loading: false,
+            error: error instanceof Error ? error.message : 'Unable to load GPS samples.' });
+        }
+      }
+    };
+    void loadSamples();
+    return () => { cancelled = true; };
+  }, [currentDriverId, selectedTripId, selectedTripOwned, sampleAttempt, tripStatus]);
+
+  const visibleSamples = sampleResult &&
+    sampleResult.driverId === currentDriverId &&
+    sampleResult.tripId === selectedTripId &&
+    sampleResult.attempt === sampleAttempt ? sampleResult : null;
 
   // Recover a pending or interrupted trip after reopening.
   useEffect(() => {
@@ -770,10 +807,17 @@ function App() {
                 </Pressable>
               )}
             </>
-          ) : selectedTrip ? (
+          ) : selectedTrip && selectedTripOwned ? (
             <TripDetailsScreen
               trip={selectedTrip}
-              onBack={() => setSelectedTrip(null)}
+              samples={visibleSamples?.samples ?? []}
+              isLoadingSamples={visibleSamples?.loading ?? true}
+              samplesError={visibleSamples?.error ?? null}
+              onRetrySamples={() => setSampleAttempt(value => value + 1)}
+              onBack={() => {
+                setSampleResult(null);
+                setSelectedTrip(null);
+              }}
             />
           ) : (
             <>
