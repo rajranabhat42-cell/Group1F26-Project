@@ -15,6 +15,8 @@ import {
 } from 'react-native';
 
 import TripRoute from '../components/TripRoute';
+import TripScoreBreakdown from '../components/TripScoreBreakdown';
+import type { TripScoreState } from '../hooks/useTripScore';
 
 import {
   formatTripDistance,
@@ -36,6 +38,8 @@ type TripDetailsScreenProps = {
   isLoadingSamples?: boolean;
   samplesError?: string | null;
   onRetrySamples?: () => void;
+  scoreState?: TripScoreState;
+  onRetryScore?: () => void;
   onBack: () => void;
 };
 
@@ -45,6 +49,8 @@ function TripDetailsScreen({
   isLoadingSamples = false,
   samplesError = null,
   onRetrySamples,
+  scoreState,
+  onRetryScore,
   onBack,
 }: TripDetailsScreenProps) {
   const statistics = calculateTripStatistics(samples);
@@ -117,6 +123,11 @@ function TripDetailsScreen({
         <Text style={styles.label}>Save Status</Text>
         <Text style={styles.savedText}>Saved</Text>
       </View>
+
+      {/* Trip Score (US09) */}
+      {scoreState && (
+        <TripScoreBreakdown state={scoreState} onRetry={onRetryScore} />
+      )}
 
       {/* Trip Route */}
       <View style={styles.card}>
