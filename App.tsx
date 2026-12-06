@@ -20,6 +20,8 @@ import { supabase } from './src/supabase';
 import RegisterScreen from './src/screens/RegisterScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DriverDashboard from './src/screens/DriverDashboard';
+import TripDetailsScreen from './src/screens/TripDetailsScreen';
+import type { TripHistoryItem } from './src/services/TripHistoryService';
 import ActiveTripScreen from './src/screens/ActiveTripScreen';
 import LogoutButton from './src/components/LogoutButton';
 import { TripRecordingService } from './src/services/TripRecordingService';
@@ -47,6 +49,7 @@ const LOCATION_DISABLED_MESSAGE =
 
 function App() {
   const [session, setSession] = useState<Session | null>(null);
+  const [selectedTrip, setSelectedTrip] = useState<TripHistoryItem | null>(null);
   const [ready, setReady] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
 
@@ -93,6 +96,7 @@ function App() {
 
   // Reset the current recording interface on account changes.
   const resetTripInterface = () => {
+    setSelectedTrip(null);
     if (tripService.getStatus() === 'recording') {
       tripService.stopTrip();
     }
@@ -691,24 +695,45 @@ function App() {
           <ActivityIndicator size="large" />
         ) : session ? (
           tripStatus !== 'idle' ? (
-            <ActiveTripScreen
-              elapsedMilliseconds={elapsedMilliseconds}
-              status={tripStatus}
-              onStopTrip={handleStopTrip}
-              onRetrySave={handleRetrySave}
-              saveStatus={saveStatus}
-              recordingStatus={completedRecordingStatus}
-              errorMessage={
-                locationDisabled
-                  ? LOCATION_DISABLED_MESSAGE
-                  : locationError
-              }
+            <>
+              <ActiveTripScreen
+                elapsedMilliseconds={elapsedMilliseconds}
+                status={tripStatus}
+                onStopTrip={handleStopTrip}
+                onRetrySave={handleRetrySave}
+                saveStatus={saveStatus}
+                recordingStatus={completedRecordingStatus}
+                errorMessage={
+                  locationDisabled
+                    ? LOCATION_DISABLED_MESSAGE
+                    : locationError
+                }
+              />
+              {tripStatus === 'stopped' && saveStatus === 'saved' && (
+                <Pressable
+                  style={styles.switchButton}
+                  accessibilityRole="button"
+                  testID="return-to-dashboard"
+                  onPress={() => {
+                    resetTripInterface();
+                    setRestoredUserId(session.user.id);
+                  }}
+                >
+                  <Text style={styles.switchText}>Return to Dashboard</Text>
+                </Pressable>
+              )}
+            </>
+          ) : selectedTrip ? (
+            <TripDetailsScreen
+              trip={selectedTrip}
+              onBack={() => setSelectedTrip(null)}
             />
           ) : (
             <>
               <DriverDashboard
                 onStartTrip={handleStartTrip}
                 isStartingTrip={isStartingTrip}
+                onSelectTrip={setSelectedTrip}
               />
 
               <LogoutButton supabase={supabase} />
