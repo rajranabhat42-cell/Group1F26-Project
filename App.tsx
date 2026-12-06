@@ -20,6 +20,8 @@ import { supabase } from './src/supabase';
 import RegisterScreen from './src/screens/RegisterScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DriverDashboard from './src/screens/DriverDashboard';
+import ConsentingCustomersScreen from './src/screens/ConsentingCustomersScreen';
+import { getUserProfile, type UserProfile } from './src/services/UserProfileService';
 import ActiveTripScreen from './src/screens/ActiveTripScreen';
 import SharingSettingsScreen from './src/screens/SharingSettingsScreen';
 import LogoutButton from './src/components/LogoutButton';
@@ -49,6 +51,28 @@ const LOCATION_DISABLED_MESSAGE =
 function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profileFailure, setProfileFailure] = useState<{ id: string; message: string } | null>(null);
+  const [profileAttempt, setProfileAttempt] = useState(0);
+  const accountId = session?.user.id;
+  const currentProfile = profile?.id === accountId ? profile : null;
+  const driverIdForRecovery = currentProfile?.role === 'Driver' ? accountId : undefined;
+
+  useEffect(() => {
+    let cancelled = false;
+    setProfile(null);
+    setProfileFailure(null);
+    if (accountId) {
+      void getUserProfile().then(result => {
+        if (cancelled) return;
+        if (result.id !== accountId) throw new Error('Account changed. Please retry.');
+        setProfile(result);
+      }).catch(() => {
+        if (!cancelled) setProfileFailure({ id: accountId, message: 'Unable to verify account access. Please retry.' });
+      });
+    }
+    return () => { cancelled = true; };
+  }, [accountId, profileAttempt]);
   const [showRegister, setShowRegister] = useState(false);
 
   // US11: Sharing Settings navigation.
@@ -159,7 +183,7 @@ function App() {
 
   // Recover a pending or interrupted trip after reopening.
   useEffect(() => {
-    const driverId = session?.user.id;
+    const driverId = driverIdForRecovery;
 
     if (!driverId) {
       setRestoredUserId(null);
@@ -213,7 +237,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [session?.user.id, tripService]);
+  }, [driverIdForRecovery, tripService]);
 
   // Save an ordered local snapshot during recording.
   const saveRecordingCheckpoint = useCallback((
@@ -691,11 +715,30 @@ function App() {
         style={styles.container}
         edges={['top']}
       >
-        {!ready ||
-        (session && restoredUserId !== session.user.id) ? (
+        {!ready ? (
           <ActivityIndicator size="large" />
         ) : session ? (
-          tripStatus !== 'idle' ? (
+          profileFailure?.id === session.user.id ? (
+            <>
+              <Text style={styles.switchText}>{profileFailure.message}</Text>
+              <Pressable style={styles.switchButton} onPress={() => {
+                setProfileFailure(null);
+                setProfileAttempt(value => value + 1);
+              }} accessibilityRole="button">
+                <Text style={styles.switchText}>Try Again</Text>
+              </Pressable>
+              <LogoutButton supabase={supabase} />
+            </>
+          ) : !currentProfile ? (
+            <ActivityIndicator size="large" />
+          ) : currentProfile.role === 'InsuranceAdministrator' ? (
+            <>
+              <ConsentingCustomersScreen key={session.user.id} />
+              <LogoutButton supabase={supabase} />
+            </>
+          ) : restoredUserId !== session.user.id ? (
+            <ActivityIndicator size="large" />
+          ) : tripStatus !== 'idle' ? (
             <ActiveTripScreen
               elapsedMilliseconds={elapsedMilliseconds}
               status={tripStatus}
