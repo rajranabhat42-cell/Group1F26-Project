@@ -20,7 +20,9 @@ import { supabase } from './src/supabase';
 import RegisterScreen from './src/screens/RegisterScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DriverDashboard from './src/screens/DriverDashboard';
-import TripDetailsScreen from './src/screens/TripDetailsScreen';
+import SavedTripDetails from './src/screens/SavedTripDetails';
+import TripComparisonScreen from './src/screens/TripComparisonScreen';
+import { loadOwnTrip, loadOwnTrips } from './src/services/TripDataService';
 import type { TripHistoryItem } from './src/services/TripHistoryService';
 import ActiveTripScreen from './src/screens/ActiveTripScreen';
 import LogoutButton from './src/components/LogoutButton';
@@ -50,6 +52,13 @@ const LOCATION_DISABLED_MESSAGE =
 function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [selectedTrip, setSelectedTrip] = useState<TripHistoryItem | null>(null);
+
+  // Saved trips for history and comparison (US09, US10).
+  const [trips, setTrips] = useState<TripHistoryItem[]>([]);
+  const [isLoadingTrips, setIsLoadingTrips] = useState(false);
+  const [tripsError, setTripsError] = useState<string | null>(null);
+  const [tripsReloadKey, setTripsReloadKey] = useState(0);
+  const [showComparison, setShowComparison] = useState(false);
   const [ready, setReady] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
 
@@ -97,6 +106,7 @@ function App() {
   // Reset the current recording interface on account changes.
   const resetTripInterface = () => {
     setSelectedTrip(null);
+    setShowComparison(false);
     if (tripService.getStatus() === 'recording') {
       tripService.stopTrip();
     }
@@ -155,6 +165,45 @@ function App() {
       subscription.unsubscribe();
     };
   }, [tripService]);
+
+  // Load only the signed-in driver's trips. Reloads after a new save.
+  const signedInDriverId = session?.user.id ?? null;
+
+  useEffect(() => {
+    setTrips([]);
+    setTripsError(null);
+
+    if (!signedInDriverId) {
+      setIsLoadingTrips(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoadingTrips(true);
+
+    loadOwnTrips().then(
+      loadedTrips => {
+        if (!cancelled) {
+          setTrips(loadedTrips);
+          setIsLoadingTrips(false);
+        }
+      },
+      () => {
+        if (!cancelled) {
+          setTripsError('Could not load your trips.');
+          setIsLoadingTrips(false);
+        }
+      },
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [signedInDriverId, tripsReloadKey]);
+
+  const reloadTrips = () => {
+    setTripsReloadKey(current => current + 1);
+  };
 
   // Recover a pending or interrupted trip after reopening.
   useEffect(() => {
@@ -717,6 +766,7 @@ function App() {
                   onPress={() => {
                     resetTripInterface();
                     setRestoredUserId(session.user.id);
+                    reloadTrips();
                   }}
                 >
                   <Text style={styles.switchText}>Return to Dashboard</Text>
@@ -724,16 +774,31 @@ function App() {
               )}
             </>
           ) : selectedTrip ? (
-            <TripDetailsScreen
+            <SavedTripDetails
+              key={selectedTrip.id}
               trip={selectedTrip}
               onBack={() => setSelectedTrip(null)}
+            />
+          ) : showComparison ? (
+            <TripComparisonScreen
+              trips={trips}
+              isLoadingTrips={isLoadingTrips}
+              tripsError={tripsError}
+              onRetryTrips={reloadTrips}
+              loadTrip={loadOwnTrip}
+              onBack={() => setShowComparison(false)}
             />
           ) : (
             <>
               <DriverDashboard
                 onStartTrip={handleStartTrip}
                 isStartingTrip={isStartingTrip}
+                trips={trips}
+                isLoadingTrips={isLoadingTrips}
+                tripHistoryError={tripsError}
+                onRetryTrips={reloadTrips}
                 onSelectTrip={setSelectedTrip}
+                onCompareTrips={() => setShowComparison(true)}
               />
 
               <LogoutButton supabase={supabase} />
