@@ -3,7 +3,7 @@
  * Project: Mobile Driver Analytics System
  * Author: Jacob Fonseca
  * Description: Displays the driver dashboard and trip history.
- * User Story: US03 / AB#17, US07 / AB#44
+ * User Story: US03 / AB#17, US07 / AB#44, US10 / AB#60
  */
 
 import React from 'react';
@@ -29,6 +29,7 @@ type DriverDashboardProps = {
   tripHistoryError?: string | null;
   onSelectTrip?: (trip: TripHistoryItem) => void;
   onRetryTrips?: () => void;
+  onCompareTrips?: () => void;
 };
 
 function DriverDashboard({
@@ -39,6 +40,7 @@ function DriverDashboard({
   tripHistoryError = null,
   onSelectTrip,
   onRetryTrips,
+  onCompareTrips,
 }: DriverDashboardProps) {
 
   // Display newest trips first.
@@ -84,6 +86,18 @@ function DriverDashboard({
             : 'Start Trip'}
         </Text>
       </Pressable>
+
+      {/* Compare Trips action (US10) */}
+      {onCompareTrips && (
+        <Pressable
+          style={styles.compareButton}
+          onPress={onCompareTrips}
+          accessibilityRole="button"
+          testID="compare-trips-button"
+        >
+          <Text style={styles.compareButtonText}>Compare Trips</Text>
+        </Pressable>
+      )}
 
       {/* Trip History section */}
       <View
@@ -243,6 +257,21 @@ const styles = StyleSheet.create({
   },
   disabledButton: {
     opacity: 0.5,
+  },
+  compareButton: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#FF6B20',
+    marginTop: -12,
+    marginBottom: 24,
+  },
+  compareButtonText: {
+    color: '#B94B12',
+    fontSize: 16,
+    fontWeight: '700',
   },
   tripCard: {
     backgroundColor: '#F5F0E8',
