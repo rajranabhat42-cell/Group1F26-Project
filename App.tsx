@@ -21,6 +21,7 @@ import RegisterScreen from './src/screens/RegisterScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DriverDashboard from './src/screens/DriverDashboard';
 import TripDetailsScreen from './src/screens/TripDetailsScreen';
+import TripEventsScreen from './src/screens/TripEventsScreen';
 import {
   getTripHistory,
   getTripSamples,
@@ -58,6 +59,14 @@ function App() {
 
   // US07: Incrementing this value reloads trip history.
   const [historyRetryKey, setHistoryRetryKey] = useState(0);
+
+  // US08: Navigation to driving event analysis.
+  const [reviewTripId, setReviewTripId] =
+    useState<string | null>(null);
+
+  // Remember the ID of a successfully saved recording.
+  const [savedTripId, setSavedTripId] =
+    useState<string | null>(null);
 
   const [selectedTrip, setSelectedTrip] =
     useState<TripHistoryItem | null>(null);
@@ -139,6 +148,8 @@ function App() {
     setSelectedTrip(null);
     setSampleResult(null);
     setHistory(null);
+    setReviewTripId(null);
+    setSavedTripId(null);
 
     if (tripService.getStatus() === 'recording') {
       tripService.stopTrip();
@@ -687,6 +698,7 @@ function App() {
       if (signedInDriverRef.current === driverId) {
         setSaveStatus('saved');
         setPendingTrip(null);
+        setSavedTripId(trip.tripId);
       }
     } catch (error) {
       if (
@@ -894,6 +906,7 @@ function App() {
       if (signedInDriverRef.current === driverId) {
         setSaveStatus('saved');
         setPendingTrip(null);
+        setSavedTripId(pendingTrip.tripId);
       }
     } catch (error) {
       if (signedInDriverRef.current === driverId) {
@@ -922,7 +935,26 @@ function App() {
         (session && restoredUserId !== session.user.id) ? (
           <ActivityIndicator size="large" />
         ) : session ? (
-          tripStatus !== 'idle' ? (
+          reviewTripId ? (
+            <TripEventsScreen
+              tripId={reviewTripId}
+              onClose={() => {
+                setReviewTripId(null);
+
+                if (
+                  tripStatus === 'stopped' &&
+                  saveStatus === 'saved'
+                ) {
+                  resetTripInterface();
+                  setRestoredUserId(session.user.id);
+                  setHistoryRetryKey(value => value + 1);
+                } else {
+                  setSelectedTrip(null);
+                  setSampleResult(null);
+                }
+              }}
+            />
+          ) : tripStatus !== 'idle' ? (
             <>
               <ActiveTripScreen
                 elapsedMilliseconds={elapsedMilliseconds}
@@ -937,6 +969,23 @@ function App() {
                     : locationError
                 }
               />
+
+              {tripStatus === 'stopped' &&
+                saveStatus === 'saved' &&
+                savedTripId && (
+                  <Pressable
+                    style={styles.reviewButton}
+                    accessibilityRole="button"
+                    testID="review-saved-trip-events"
+                    onPress={() =>
+                      setReviewTripId(savedTripId)
+                    }
+                  >
+                    <Text style={styles.reviewButtonText}>
+                      Review Driving Events
+                    </Text>
+                  </Pressable>
+                )}
 
               {tripStatus === 'stopped' &&
                 saveStatus === 'saved' && (
@@ -956,23 +1005,38 @@ function App() {
                 )}
             </>
           ) : selectedTrip && selectedTripOwned ? (
-            <TripDetailsScreen
-              trip={selectedTrip}
-              samples={visibleSamples?.samples ?? []}
-              isLoadingSamples={
-                visibleSamples?.loading ?? true
-              }
-              samplesError={
-                visibleSamples?.error ?? null
-              }
-              onRetrySamples={() =>
-                setSampleAttempt(value => value + 1)
-              }
-              onBack={() => {
-                setSampleResult(null);
-                setSelectedTrip(null);
-              }}
-            />
+            <>
+              <TripDetailsScreen
+                trip={selectedTrip}
+                samples={visibleSamples?.samples ?? []}
+                isLoadingSamples={
+                  visibleSamples?.loading ?? true
+                }
+                samplesError={
+                  visibleSamples?.error ?? null
+                }
+                onRetrySamples={() =>
+                  setSampleAttempt(value => value + 1)
+                }
+                onBack={() => {
+                  setSampleResult(null);
+                  setSelectedTrip(null);
+                }}
+              />
+
+              <Pressable
+                style={styles.reviewButton}
+                accessibilityRole="button"
+                testID="review-history-trip-events"
+                onPress={() =>
+                  setReviewTripId(selectedTrip.id)
+                }
+              >
+                <Text style={styles.reviewButtonText}>
+                  Review Driving Events
+                </Text>
+              </Pressable>
+            </>
           ) : showSharingSettings ? (
             <SharingSettingsScreen
               onBack={() =>
@@ -1047,6 +1111,21 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F5F0E8',
+  },
+
+  reviewButton: {
+    backgroundColor: '#FF6B20',
+    borderRadius: 12,
+    marginHorizontal: 20,
+    marginVertical: 12,
+    padding: 14,
+    alignItems: 'center',
+  },
+
+  reviewButtonText: {
+    color: '#14233D',
+    fontSize: 15,
+    fontWeight: '700',
   },
 
   switchButton: {
