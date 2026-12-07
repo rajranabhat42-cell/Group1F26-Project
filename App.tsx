@@ -14,7 +14,6 @@ import {
   SafeAreaView,
 } from 'react-native-safe-area-context';
 import type { Session } from '@supabase/supabase-js';
-import { v4 as uuidv4 } from 'uuid';
 
 import { supabase } from './src/supabase';
 import RegisterScreen from './src/screens/RegisterScreen';
@@ -22,7 +21,9 @@ import LoginScreen from './src/screens/LoginScreen';
 import DriverDashboard from './src/screens/DriverDashboard';
 import ActiveTripScreen from './src/screens/ActiveTripScreen';
 import SharingSettingsScreen from './src/screens/SharingSettingsScreen';
+import TripEventsScreen from './src/screens/TripEventsScreen';
 import LogoutButton from './src/components/LogoutButton';
+
 import { TripRecordingService } from './src/services/TripRecordingService';
 import type { LocationTrackingError } from './src/services/TripLocationTracker';
 import { checkLocationAvailability } from './src/services/locationAvailability';
@@ -53,6 +54,9 @@ function App() {
 
   // US11: Sharing Settings navigation.
   const [showSharingSettings, setShowSharingSettings] = useState(false);
+
+  // US13: Review events for a successfully saved trip.
+  const [reviewTripId, setReviewTripId] = useState<string | null>(null);
 
   // Maintain one recording service instance.
   const [tripService] = useState(() => new TripRecordingService());
@@ -111,6 +115,7 @@ function App() {
     setTripStatus('idle');
     setSaveStatus('idle');
     setPendingTrip(null);
+    setReviewTripId(null);
     setCompletedRecordingStatus('stopped');
     setElapsedMilliseconds(0);
     setLocationError(null);
@@ -130,27 +135,28 @@ function App() {
         setReady(true);
       });
 
-    const { data: { subscription } } =
-      supabase.auth.onAuthStateChange((event, newSession) => {
-        const newDriverId = newSession?.user.id ?? null;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, newSession) => {
+      const newDriverId = newSession?.user.id ?? null;
 
-        if (signedInDriverRef.current !== newDriverId) {
-          if (signedInDriverRef.current !== null) {
-            // Preserve the old driver's local backup.
-            resetTripInterface();
-          }
-
-          signedInDriverRef.current = newDriverId;
+      if (signedInDriverRef.current !== newDriverId) {
+        if (signedInDriverRef.current !== null) {
+          // Preserve the old driver's local backup.
+          resetTripInterface();
         }
 
-        setSession(newSession);
-        setReady(true);
+        signedInDriverRef.current = newDriverId;
+      }
 
-        if (event === 'SIGNED_OUT') {
-          setShowRegister(false);
-          setShowSharingSettings(false);
-        }
-      });
+      setSession(newSession);
+      setReady(true);
+
+      if (event === 'SIGNED_OUT') {
+        setShowRegister(false);
+        setShowSharingSettings(false);
+      }
+    });
 
     return () => {
       subscription.unsubscribe();
@@ -288,7 +294,12 @@ function App() {
     return () => {
       clearInterval(interval);
     };
-  }, [tripStatus, session?.user.id, tripService, saveRecordingCheckpoint]);
+  }, [
+    tripStatus,
+    session?.user.id,
+    tripService,
+    saveRecordingCheckpoint,
+  ]);
 
   // Monitor Android Location availability.
   useEffect(() => {
@@ -329,14 +340,12 @@ function App() {
       }
     };
 
-    // Check immediately while recording.
     checkLocation();
 
     const interval = setInterval(() => {
       checkLocation();
     }, 5000);
 
-    // Check again after returning from Android Settings.
     const subscription = AppState.addEventListener(
       'change',
       nextState => {
@@ -355,11 +364,6 @@ function App() {
 
   /**
    * Save a manually stopped or interrupted trip.
-   *
-   * Timing logs identify whether slow saving comes from:
-   * 1. Waiting for local checkpoints.
-   * 2. Writing the final trip to local storage.
-   * 3. Uploading the trip to Supabase.
    */
   const finishAndSaveTrip = async (
     recordingStatus: SavedRecordingStatus,
@@ -378,7 +382,6 @@ function App() {
     setCompletedRecordingStatus(recordingStatus);
     setSaveStatus('saving');
 
-    // DIAGNOSTIC: Start the total save timer.
     const totalSaveStart = Date.now();
 
     console.log('[US06] Trip saving started');
@@ -397,7 +400,6 @@ function App() {
         throw new Error('Completed trip information is unavailable.');
       }
 
-      // Preserve the original recording ID and measurements.
       const trip: TripSaveRequest = {
         tripId,
         startedAt: tripSession.startedAt,
@@ -411,7 +413,7 @@ function App() {
 
       setPendingTrip(trip);
 
-      // DIAGNOSTIC 1: Time spent waiting for local backups.
+      // Wait for local backups to finish.
       let start = Date.now();
 
       await checkpointWritesRef.current.catch(error => {
@@ -424,7 +426,7 @@ function App() {
         'ms',
       );
 
-      // DIAGNOSTIC 2: Time spent saving the final local copy.
+      // Save the final local copy.
       start = Date.now();
 
       await storePendingTrip(driverId, trip);
@@ -435,12 +437,11 @@ function App() {
         'ms',
       );
 
-      // Stop if the driver account changed during saving.
       if (signedInDriverRef.current !== driverId) {
         throw new Error('Driver session changed during saving.');
       }
 
-      // DIAGNOSTIC 3: Time spent uploading to Supabase.
+      // Upload the trip to Supabase.
       start = Date.now();
 
       console.log('[US06] Supabase upload started');
@@ -463,6 +464,9 @@ function App() {
       if (signedInDriverRef.current === driverId) {
         setSaveStatus('saved');
         setPendingTrip(null);
+
+        // US13: Open event review only after a successful save.
+        setReviewTripId(trip.tripId);
       }
     } catch (error) {
       if (signedInDriverRef.current === activeTripDriverRef.current) {
@@ -471,7 +475,6 @@ function App() {
 
       console.warn('[US06] Trip save failed:', error);
     } finally {
-      // DIAGNOSTIC 4: Total duration of saving.
       console.log(
         '[US06] Total save time:',
         Date.now() - totalSaveStart,
@@ -486,8 +489,6 @@ function App() {
   const handleGpsError = (error: LocationTrackingError) => {
     setLocationError(error.message);
 
-    // GPS permission loss automatically stops the service.
-    // Save whatever data was collected as an incomplete trip.
     if (tripService.getStatus() === 'stopped') {
       finishAndSaveTrip('incomplete');
     }
@@ -549,17 +550,18 @@ function App() {
         return;
       }
 
-      // Assign a stable UUID when recording starts.
-      activeTripIdRef.current = uuidv4();
-      activeTripDriverRef.current = driverId;
+      // Start the trip using the authenticated driver.
+      await tripService.startTrip(driverId, handleGpsError);
 
-      try {
-        await tripService.startTrip(handleGpsError);
-      } catch (error) {
-        activeTripIdRef.current = null;
-        activeTripDriverRef.current = null;
-        throw error;
+      // Use the ID created by TripRecordingService.
+      const tripSession = tripService.getSession();
+
+      if (!tripSession) {
+        throw new Error('Unable to retrieve the started trip.');
       }
+
+      activeTripIdRef.current = tripSession.tripId;
+      activeTripDriverRef.current = driverId;
 
       if (tripService.getStatus() !== 'recording') {
         return;
@@ -570,7 +572,7 @@ function App() {
         await saveRecordingCheckpoint(driverId);
       } catch {
         if (tripService.getStatus() === 'recording') {
-          tripService.stopTrip();
+          await tripService.stopTrip();
         }
 
         tripService.resetTrip();
@@ -615,7 +617,7 @@ function App() {
     finishAndSaveTrip('stopped');
   };
 
-  // Retry using the original trip UUID and recording status.
+  // Retry using the original trip ID and recording status.
   const handleRetrySave = async () => {
     if (saveStatus !== 'failed' || !pendingTrip) {
       return;
@@ -629,13 +631,12 @@ function App() {
 
     setSaveStatus('saving');
 
-    // DIAGNOSTIC: Measure retry duration.
     const retryStart = Date.now();
 
     console.log('[US06] Retry started');
 
     try {
-      // DIAGNOSTIC: Measure local storage.
+      // Save local backup.
       let start = Date.now();
 
       await storePendingTrip(driverId, pendingTrip);
@@ -646,7 +647,7 @@ function App() {
         'ms',
       );
 
-      // DIAGNOSTIC: Measure Supabase upload.
+      // Retry Supabase upload.
       start = Date.now();
 
       await saveRecordedTrip(pendingTrip);
@@ -667,6 +668,9 @@ function App() {
       if (signedInDriverRef.current === driverId) {
         setSaveStatus('saved');
         setPendingTrip(null);
+
+        // US13: Open event review after the retry succeeds.
+        setReviewTripId(pendingTrip.tripId);
       }
     } catch (error) {
       if (signedInDriverRef.current === driverId) {
@@ -683,6 +687,25 @@ function App() {
     }
   };
 
+  // US13: Close event review and return to the dashboard.
+  const handleCloseTripEvents = () => {
+    setReviewTripId(null);
+
+    if (tripService.getStatus() === 'stopped') {
+      tripService.resetTrip();
+    }
+
+    activeTripIdRef.current = null;
+    activeTripDriverRef.current = null;
+
+    setTripStatus('idle');
+    setSaveStatus('idle');
+    setCompletedRecordingStatus('stopped');
+    setElapsedMilliseconds(0);
+    setLocationError(null);
+    setLocationDisabled(false);
+  };
+
   return (
     <SafeAreaProvider>
       <StatusBar barStyle="dark-content" />
@@ -695,7 +718,13 @@ function App() {
         (session && restoredUserId !== session.user.id) ? (
           <ActivityIndicator size="large" />
         ) : session ? (
-          tripStatus !== 'idle' ? (
+          reviewTripId ? (
+            // US13: Display driving events for the saved trip.
+            <TripEventsScreen
+              tripId={reviewTripId}
+              onClose={handleCloseTripEvents}
+            />
+          ) : tripStatus !== 'idle' ? (
             <ActiveTripScreen
               elapsedMilliseconds={elapsedMilliseconds}
               status={tripStatus}

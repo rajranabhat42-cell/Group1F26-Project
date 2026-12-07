@@ -19,22 +19,22 @@ describe('TripRecordingManager', () => {
   });
 
   test('Starting a trip changes status to recording', () => {
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
 
     expect(manager.getStatus()).toBe('recording');
     expect(manager.getSession()?.startedAt).toBeDefined();
   });
 
   test('Cannot start another trip while recording', () => {
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
 
-    expect(() => manager.startTrip()).toThrow(
+    expect(() => manager.startTrip('another-trip-id')).toThrow(
       'A trip is already active or awaiting processing.',
     );
   });
 
   test('Stopping a trip records the end time', () => {
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
     manager.stopTrip();
 
     expect(manager.getStatus()).toBe('stopped');
@@ -51,7 +51,7 @@ describe('TripRecordingManager', () => {
     const now = jest.spyOn(Date, 'now');
 
     now.mockReturnValue(1000);
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
 
     now.mockReturnValue(6000);
 
@@ -65,10 +65,10 @@ describe('TripRecordingManager', () => {
   });
 
   test('Cannot start a new trip while previous trip awaits processing', () => {
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
     manager.stopTrip();
 
-    expect(() => manager.startTrip()).toThrow(
+    expect(() => manager.startTrip('another-trip-id')).toThrow(
       'A trip is already active or awaiting processing.',
     );
   });
@@ -81,17 +81,20 @@ describe('TripRecordingManager GPS Samples', () => {
     longitude: -80.4925,
     speedMetersPerSecond: 12.5,
     accuracyMeters: 5,
+    roadSpeedLimitKmh: null,
+   speedLimitSource: null,
   };
 
   const expectedSample = {
     ...sample,
+     sequenceNo: 0,
     accelerationMetersPerSecondSquared: null,
   };
 
   test('records GPS samples during an active trip', () => {
     const manager = new TripRecordingManager();
 
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
     manager.recordSample(sample);
 
     expect(manager.getSamples()).toEqual([expectedSample]);
@@ -104,7 +107,7 @@ describe('TripRecordingManager GPS Samples', () => {
       'Cannot record GPS data without an active trip.',
     );
 
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
     manager.stopTrip();
 
     expect(() => manager.recordSample(sample)).toThrow(
@@ -121,7 +124,7 @@ describe('TripRecordingManager GPS Samples', () => {
       latitude: 43.452,
     };
 
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
     manager.recordSample(sample);
     manager.recordSample(secondSample);
 
@@ -129,6 +132,7 @@ describe('TripRecordingManager GPS Samples', () => {
       expectedSample,
       {
         ...secondSample,
+         sequenceNo: 1,
         accelerationMetersPerSecondSquared: 0,
       },
     ]);
@@ -137,12 +141,12 @@ describe('TripRecordingManager GPS Samples', () => {
   test('protects stored samples from external changes', () => {
     const manager = new TripRecordingManager();
 
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
     manager.recordSample(sample);
 
     const samples = manager.getSamples();
     samples[0].latitude = 0;
-    samples.push({ ...expectedSample });
+    samples.push({...expectedSample });
 
     expect(manager.getSamples()).toEqual([expectedSample]);
   });
@@ -150,10 +154,10 @@ describe('TripRecordingManager GPS Samples', () => {
   test('does not erase samples when starting a duplicate trip', () => {
     const manager = new TripRecordingManager();
 
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
     manager.recordSample(sample);
 
-    expect(() => manager.startTrip()).toThrow(
+    expect(() => manager.startTrip('another-trip-id'  )).toThrow(
       'A trip is already active or awaiting processing.',
     );
 
@@ -164,7 +168,7 @@ describe('TripRecordingManager GPS Samples', () => {
   test('calculates positive acceleration when speed increases', () => {
     const manager = new TripRecordingManager();
 
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
     manager.recordSample({
       ...sample,
       timestamp: 1000,
@@ -183,7 +187,7 @@ describe('TripRecordingManager GPS Samples', () => {
   test('calculates negative acceleration when speed decreases', () => {
     const manager = new TripRecordingManager();
 
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
     manager.recordSample({
       ...sample,
       timestamp: 1000,
@@ -201,7 +205,7 @@ describe('TripRecordingManager GPS Samples', () => {
   test('calculates zero acceleration when speed remains constant', () => {
     const manager = new TripRecordingManager();
 
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
     manager.recordSample(sample);
     manager.recordSample({
       ...sample,
@@ -214,7 +218,7 @@ describe('TripRecordingManager GPS Samples', () => {
   test('handles missing GPS speed measurements', () => {
     const manager = new TripRecordingManager();
 
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
     manager.recordSample(sample);
     manager.recordSample({
       ...sample,
@@ -234,7 +238,7 @@ describe('TripRecordingManager GPS Samples', () => {
   test('rejects invalid timestamp intervals for acceleration', () => {
     const manager = new TripRecordingManager();
 
-    manager.startTrip();
+    manager.startTrip('test-trip-id');
     manager.recordSample(sample);
     manager.recordSample({
       ...sample,

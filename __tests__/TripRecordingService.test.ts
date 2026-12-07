@@ -15,6 +15,36 @@ jest.mock('@react-native-community/geolocation', () => ({
   },
 }));
 
+jest.mock('../src/supabase', () => ({
+  supabase: {
+    from: jest.fn((table: string) => {
+      if (table === 'trips') {
+        return {
+          insert: jest.fn(() => ({
+            select: jest.fn(() => ({
+              single: jest.fn().mockResolvedValue({
+                data: { id: 'test-trip-id' },
+                error: null,
+              }),
+            })),
+          })),
+          update: jest.fn(() => ({
+            eq: jest.fn().mockResolvedValue({
+              error: null,
+            }),
+          })),
+        };
+      }
+
+      return {
+        insert: jest.fn().mockResolvedValue({
+          error: null,
+        }),
+      };
+    }),
+  },
+}));
+
 describe('TripRecordingService', () => {
   const requestPermission = requestLocationPermission as jest.Mock;
   const watchPosition = Geolocation.watchPosition as jest.Mock;
@@ -34,7 +64,7 @@ describe('TripRecordingService', () => {
   let onError: jest.Mock;
 
   beforeEach(() => {
-    jest.resetAllMocks();
+    jest.clearAllMocks();
 
     service = new TripRecordingService();
     onError = jest.fn();
@@ -44,7 +74,7 @@ describe('TripRecordingService', () => {
   });
 
   test('starts recording when precise location is granted', async () => {
-    await service.startTrip(onError);
+    await service.startTrip('driver123', onError);
 
     expect(requestPermission).toHaveBeenCalledTimes(1);
     expect(watchPosition).toHaveBeenCalledTimes(1);
@@ -55,7 +85,7 @@ describe('TripRecordingService', () => {
   test('does not record when location permission is denied', async () => {
     requestPermission.mockResolvedValue('denied');
 
-    await expect(service.startTrip(onError)).rejects.toThrow(
+    await expect(service.startTrip('driver123', onError)).rejects.toThrow(
       'Precise location permission is required.',
     );
 
@@ -64,7 +94,7 @@ describe('TripRecordingService', () => {
   });
 
   test('stores GPS measurements during recording', async () => {
-    await service.startTrip(onError);
+    await service.startTrip('driver123', onError);
 
     const locationCallback = watchPosition.mock.calls[0][0];
 
@@ -72,24 +102,27 @@ describe('TripRecordingService', () => {
 
     expect(service.getSamples()).toEqual([
       {
+         sequenceNo: 0,
         timestamp: 1000,
         latitude: 43.4516,
         longitude: -80.4925,
         speedMetersPerSecond: 12.5,
         accuracyMeters: 5,
         accelerationMetersPerSecondSquared: null,
+        roadSpeedLimitKmh: null,
+        speedLimitSource: null,
       },
     ]);
   });
 
   test('stops GPS tracking and preserves recorded samples', async () => {
-    await service.startTrip(onError);
+    await service.startTrip('driver123', onError);
 
     const locationCallback = watchPosition.mock.calls[0][0];
 
     locationCallback(sample);
 
-    service.stopTrip();
+    await service.stopTrip();
 
     expect(service.getStatus()).toBe('stopped');
     expect(service.getSession()?.endedAt).toBeDefined();
@@ -102,7 +135,7 @@ describe('TripRecordingService', () => {
   });
 
   test('forwards GPS errors to the caller', async () => {
-    await service.startTrip(onError);
+    await service.startTrip('driver123', onError);
 
     const errorCallback = watchPosition.mock.calls[0][1];
 
@@ -118,9 +151,9 @@ describe('TripRecordingService', () => {
   });
 
   test('prevents starting another trip while recording', async () => {
-    await service.startTrip(onError);
+    await service.startTrip('driver123', onError);
 
-    await expect(service.startTrip(onError)).rejects.toThrow(
+    await expect(service.startTrip('driver456', onError)).rejects.toThrow(
       'A trip is already active or awaiting processing.',
     );
 
@@ -137,9 +170,9 @@ describe('TripRecordingService', () => {
       }),
     );
 
-    const firstStart = service.startTrip(onError);
+    const firstStart = service.startTrip('driver123', onError);
 
-    await expect(service.startTrip(onError)).rejects.toThrow(
+    await expect(service.startTrip('driver456', onError)).rejects.toThrow(
       'A trip is already active or awaiting processing.',
     );
 
@@ -156,23 +189,26 @@ describe('TripRecordingService', () => {
       return 7;
     });
 
-    await service.startTrip(onError);
+    await service.startTrip('driver123', onError);
 
     expect(service.getStatus()).toBe('recording');
     expect(service.getSamples()).toEqual([
       {
+         sequenceNo: 0,
         timestamp: 1000,
         latitude: 43.4516,
         longitude: -80.4925,
         speedMetersPerSecond: 12.5,
         accuracyMeters: 5,
         accelerationMetersPerSecondSquared: null,
+        roadSpeedLimitKmh: null,
+        speedLimitSource: null,
       },
     ]);
   });
 
   test('stops recording when location permission is lost', async () => {
-    await service.startTrip(onError);
+    await service.startTrip('driver123', onError);
 
     const errorCallback = watchPosition.mock.calls[0][1];
 
@@ -190,7 +226,7 @@ describe('TripRecordingService', () => {
   });
 
   test('continues recording when location is unavailable', async () => {
-    await service.startTrip(onError);
+    await service.startTrip('driver123', onError);
 
     const errorCallback = watchPosition.mock.calls[0][1];
 
@@ -205,7 +241,7 @@ describe('TripRecordingService', () => {
   });
 
   test('continues recording after a GPS timeout', async () => {
-    await service.startTrip(onError);
+    await service.startTrip('driver123', onError);
 
     const errorCallback = watchPosition.mock.calls[0][1];
 
@@ -220,11 +256,11 @@ describe('TripRecordingService', () => {
   });
 
   test('ignores GPS errors after recording has stopped', async () => {
-    await service.startTrip(onError);
+    await service.startTrip('driver123', onError);
 
     const errorCallback = watchPosition.mock.calls[0][1];
 
-    service.stopTrip();
+    await service.stopTrip();
 
     errorCallback({
       code: 2,
@@ -246,7 +282,7 @@ describe('TripRecordingService', () => {
       return 7;
     });
 
-    await expect(service.startTrip(onError)).rejects.toThrow(
+    await expect(service.startTrip('driver456', onError)).rejects.toThrow(
       'Location permission lost during trip startup.',
     );
 
@@ -259,7 +295,7 @@ describe('TripRecordingService', () => {
   });
 
   test('calculates acceleration from incoming GPS updates', async () => {
-    await service.startTrip(onError);
+    await service.startTrip('driver123', onError);
 
     const locationCallback = watchPosition.mock.calls[0][0];
 

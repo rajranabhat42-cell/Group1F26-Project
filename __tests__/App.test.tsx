@@ -42,11 +42,6 @@ jest.mock('react-native-device-info', () => ({
   },
 }));
 
-// Mock UUID generation so Jest can test the app without loading the package's ES module implementation.
-jest.mock('uuid', () => ({
-  v4: jest.fn(() => '123e4567-e89b-42d3-a456-426614174000'),
-}));
-
 /*
  * Mock AsyncStorage using an in-memory Map.
  * This lets Jest simulate storing and recovering trips.

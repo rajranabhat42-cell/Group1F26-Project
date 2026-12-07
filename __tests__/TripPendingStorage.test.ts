@@ -48,6 +48,9 @@ describe('TripPendingStorage', () => {
         speedMetersPerSecond: 10,
         accuracyMeters: 5,
         accelerationMetersPerSecondSquared: null,
+        sequenceNo: 1,
+roadSpeedLimitKmh: null,
+speedLimitSource: null,
       },
     ],
   };
