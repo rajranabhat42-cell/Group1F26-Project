@@ -17,6 +17,7 @@ import {
   enrichSavedTripSpeedLimits,
   lookupSpeedLimits,
   matchSpeedLimits,
+  resetRequestSpacing,
   saveSpeedLimits,
   splitIntoRequests,
   toSpeedLimitKmh,
@@ -26,6 +27,7 @@ import {
 import { buildSavedTripAnalysis } from '../src/services/TripDataService';
 import type { TripSaveRequest } from '../src/services/TripPersistenceService';
 import type { DrivingSample } from '../src/services/TripRecordingManager';
+import { onSpeedLimitsSaved } from '../src/services/SpeedLimitUpdates';
 import { calculateTripScore } from '../src/services/TripScoreCalculator';
 import { supabase } from '../src/supabase';
 
@@ -143,7 +145,20 @@ function tripFor(samples: DrivingSample[]): TripSaveRequest {
 
 const noWait = () => Promise.resolve();
 
+// A clock that only moves when the code waits, so spacing is exact.
+function fakeClock() {
+  let time = 0;
+  return {
+    now: () => time,
+    wait: jest.fn((milliseconds: number) => {
+      time += milliseconds;
+      return Promise.resolve();
+    }),
+  };
+}
+
 beforeEach(() => {
+  resetRequestSpacing();
   updates = [];
   updateError = null;
   (supabase.from as jest.Mock).mockImplementation(updateBuilder);
@@ -322,18 +337,51 @@ describe('US09 - Speed limit lookup', () => {
             ),
           ),
         );
-      const wait = jest.fn(noWait);
+      const clock = fakeClock();
 
-      const matches = await lookupSpeedLimits(samples, { fetchFn, wait });
+      const matches = await lookupSpeedLimits(samples, {
+        fetchFn,
+        wait: clock.wait,
+        now: clock.now,
+      });
 
       expect(fetchFn).toHaveBeenCalledTimes(3);
-      expect(wait).toHaveBeenCalledTimes(2);
-      expect(wait).toHaveBeenCalledWith(1100);
+      expect(clock.wait.mock.calls).toEqual([[1100], [1100]]);
       expect(matches.get(899)).toBe(50);
     });
-  });
 
-  describe('saving', () => {
+    test('lookups for two trips at once still send requests one second apart', async () => {
+      // Real timers in fake time, so each wait finishes in order.
+      jest.useFakeTimers({ now: 0 });
+      const sentAt: number[] = [];
+      const fetchFn = jest.fn().mockImplementation(() => {
+        sentAt.push(Date.now());
+        return Promise.resolve(jsonResponse(matchedResponse(50)));
+      });
+
+      try {
+        const bothTrips = Promise.all([
+          enrichSavedTripSpeedLimits(
+            { ...tripFor(kingStreetSamples()), tripId: 'trip-a' },
+            { fetchFn },
+          ),
+          enrichSavedTripSpeedLimits(
+            { ...tripFor(kingStreetSamples()), tripId: 'trip-b' },
+            { fetchFn },
+          ),
+        ]);
+
+        await jest.advanceTimersByTimeAsync(5000);
+        await bothTrips;
+      } finally {
+        jest.useRealTimers();
+      }
+
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      expect(sentAt[1] - sentAt[0]).toBeGreaterThanOrEqual(1100);
+      expect(sentAt).toEqual([0, 1100]);
+    });
+
     test('updates only usable limits, grouped by limit, without overwriting', async () => {
       const matches: SpeedLimitMatches = new Map([
         [0, 50],
@@ -379,6 +427,38 @@ describe('US09 - Speed limit lookup', () => {
           wait: noWait,
         }),
       ).resolves.toBe(3);
+    });
+
+    test('tells open screens when limits were saved for the trip', async () => {
+      const listener = jest.fn();
+      const stopListening = onSpeedLimitsSaved(listener);
+      const fetchFn = jest
+        .fn()
+        .mockResolvedValue(jsonResponse(matchedResponse(50)));
+
+      await enrichSavedTripSpeedLimits(tripFor(kingStreetSamples()), {
+        fetchFn,
+        wait: noWait,
+      });
+      stopListening();
+
+      expect(listener).toHaveBeenCalledWith('trip-1');
+    });
+
+    test('does not signal a refresh when no limit was saved', async () => {
+      const listener = jest.fn();
+      const stopListening = onSpeedLimitsSaved(listener);
+      const fetchFn = jest
+        .fn()
+        .mockResolvedValue(jsonResponse(matchedResponse(undefined)));
+
+      await enrichSavedTripSpeedLimits(tripFor(kingStreetSamples()), {
+        fetchFn,
+        wait: noWait,
+      });
+      stopListening();
+
+      expect(listener).not.toHaveBeenCalled();
     });
 
     test('skips interrupted trips because they never get a score', async () => {

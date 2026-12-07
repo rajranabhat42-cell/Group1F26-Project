@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { onSpeedLimitsSaved } from '../services/SpeedLimitUpdates';
 import {
   calculateTripScore,
   type TripEventAnalysis,
@@ -83,6 +84,17 @@ export function useTripScore(
   const retry = useCallback(() => {
     setAttempt(current => current + 1);
   }, []);
+
+  // Speed limits are saved after the trip, so reload when they arrive.
+  useEffect(
+    () =>
+      onSpeedLimitsSaved(savedTripId => {
+        if (savedTripId === tripId) {
+          retry();
+        }
+      }),
+    [tripId, retry],
+  );
 
   // Only show a result that belongs to the trip on screen right now.
   const state =

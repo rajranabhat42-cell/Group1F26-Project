@@ -13,6 +13,7 @@
 import { supabase } from '../supabase';
 import type { TripSaveRequest } from './TripPersistenceService';
 import type { DrivingSample } from './TripRecordingManager';
+import { notifySpeedLimitsSaved } from './SpeedLimitUpdates';
 
 export const SPEED_LIMIT_SOURCE = 'openstreetmap';
 
@@ -65,10 +66,36 @@ export interface SpeedLimitLookupOptions {
   fetchFn?: typeof fetch;
   serviceUrl?: string;
   wait?: (milliseconds: number) => Promise<void>;
+  now?: () => number;
 }
 
 const sleep = (milliseconds: number) =>
   new Promise<void>(resolve => setTimeout(resolve, milliseconds));
+
+// Earliest time the next request may start, shared by every trip lookup.
+let nextRequestAt = 0;
+
+/*
+ * Books the next free one-second slot before waiting, so lookups for
+ * different trips running at the same time still queue behind each other.
+ */
+async function waitForRequestSlot(
+  wait: (milliseconds: number) => Promise<void>,
+  now: () => number,
+): Promise<void> {
+  const currentTime = now();
+  const slot = Math.max(currentTime, nextRequestAt);
+  nextRequestAt = slot + REQUEST_GAP_MS;
+
+  if (slot > currentTime) {
+    await wait(slot - currentTime);
+  }
+}
+
+// Lets tests start from an empty schedule.
+export function resetRequestSpacing(): void {
+  nextRequestAt = 0;
+}
 
 function isUsableSample(sample: DrivingSample): boolean {
   return (
@@ -264,6 +291,7 @@ export async function lookupSpeedLimits(
   const fetchFn = options.fetchFn ?? fetch;
   const serviceUrl = options.serviceUrl ?? SPEED_LIMIT_SERVICE_URL;
   const wait = options.wait ?? sleep;
+  const now = options.now ?? Date.now;
 
   const matches: SpeedLimitMatches = new Map(
     samples.map((_, index) => [index, null]),
@@ -272,9 +300,7 @@ export async function lookupSpeedLimits(
   const requests = splitIntoRequests(buildTracePoints(samples));
 
   for (let index = 0; index < requests.length; index += 1) {
-    if (index > 0) {
-      await wait(REQUEST_GAP_MS);
-    }
+    await waitForRequestSlot(wait, now);
 
     const response = await requestTraceAttributes(
       requests[index],
@@ -363,7 +389,14 @@ export async function enrichSavedTripSpeedLimits(
 
   try {
     const matches = await lookupSpeedLimits(trip.samples, options);
-    return await saveSpeedLimits(trip.tripId, matches);
+    const savedCount = await saveSpeedLimits(trip.tripId, matches);
+
+    // Lets an open Trip Details screen reload the score.
+    if (savedCount > 0) {
+      notifySpeedLimitsSaved(trip.tripId);
+    }
+
+    return savedCount;
   } catch (error) {
     console.warn('[US09] Speed limit lookup failed:', error);
     return 0;

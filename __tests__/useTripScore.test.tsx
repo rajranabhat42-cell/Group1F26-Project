@@ -19,6 +19,7 @@ import {
   type LoadTripAnalysis,
   type TripScoreState,
 } from '../src/hooks/useTripScore';
+import { notifySpeedLimitsSaved } from '../src/services/SpeedLimitUpdates';
 import type { TripEventAnalysis } from '../src/services/TripScoreCalculator';
 
 // Lets each test decide when a load finishes.
@@ -189,5 +190,37 @@ describe('useTripScore', () => {
       tripA.resolve(analysisWith(8));
     });
     expect(scoreOf(latest.state)).toBe(95);
+  });
+
+  test('reloads the open trip when its speed limits are saved', async () => {
+    const load = jest
+      .fn<Promise<TripEventAnalysis | null>, [string]>()
+      .mockResolvedValueOnce({ speeding: { status: 'insufficientData' } })
+      .mockResolvedValueOnce(analysisWith(0));
+
+    renderHook('trip-a', load);
+    await act(async () => {});
+    expect(latest.state.status).toBe('loaded');
+    expect(scoreOf(latest.state)).toBeNull();
+
+    await act(async () => {
+      notifySpeedLimitsSaved('trip-a');
+    });
+
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(scoreOf(latest.state)).toBe(100);
+  });
+
+  test('ignores speed limits saved for a different trip', async () => {
+    const load = jest.fn(() => Promise.resolve(analysisWith(0)));
+
+    renderHook('trip-a', load);
+    await act(async () => {});
+
+    await act(async () => {
+      notifySpeedLimitsSaved('trip-b');
+    });
+
+    expect(load).toHaveBeenCalledTimes(1);
   });
 });
