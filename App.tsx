@@ -20,6 +20,9 @@ import { supabase } from './src/supabase';
 import RegisterScreen from './src/screens/RegisterScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DriverDashboard from './src/screens/DriverDashboard';
+import TripDetailsScreen from './src/screens/TripDetailsScreen';
+import { getTripHistory, getTripSamples, type TripHistoryItem } from './src/services/TripHistoryService';
+import type { DrivingSample } from './src/services/TripRecordingManager';
 import ActiveTripScreen from './src/screens/ActiveTripScreen';
 import SharingSettingsScreen from './src/screens/SharingSettingsScreen';
 import LogoutButton from './src/components/LogoutButton';
@@ -48,6 +51,22 @@ const LOCATION_DISABLED_MESSAGE =
 
 function App() {
   const [session, setSession] = useState<Session | null>(null);
+  const [selectedTrip, setSelectedTrip] = useState<TripHistoryItem | null>(null);
+  const [history, setHistory] = useState<{
+    driverId: string;
+    trips: TripHistoryItem[];
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const [sampleResult, setSampleResult] = useState<{
+    driverId: string;
+    tripId: string;
+    attempt: number;
+    samples: DrivingSample[];
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const [sampleAttempt, setSampleAttempt] = useState(0);
   const [ready, setReady] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
 
@@ -96,7 +115,10 @@ function App() {
   const signedInDriverRef = useRef<string | null>(null);
 
   // Reset the current recording interface on account changes.
-  const resetTripInterface = useCallback(() => {
+const resetTripInterface = useCallback(() => {
+    setSelectedTrip(null);
+    setSampleResult(null);
+    setHistory(null);
     if (tripService.getStatus() === 'recording') {
       tripService.stopTrip();
     }
@@ -156,6 +178,72 @@ function App() {
       subscription.unsubscribe();
     };
   }, [resetTripInterface]);
+
+  // US07: Load only the signed-in driver's trips.
+  useEffect(() => {
+    const driverId = session?.user.id;
+    if (!driverId) {
+      setHistory(null);
+      setSelectedTrip(null);
+      return;
+    }
+    if (tripStatus !== 'idle') return;
+
+    let cancelled = false;
+    setHistory({ driverId, trips: [], loading: true, error: null });
+
+    const loadHistory = async () => {
+      try {
+        const trips = await getTripHistory();
+        if (cancelled) return;
+        setHistory({ driverId, trips, loading: false, error: null });
+      } catch (error) {
+        if (!cancelled) {
+          setHistory({ driverId, trips: [], loading: false,
+            error: error instanceof Error ? error.message : 'Unable to load trips.' });
+        }
+      }
+    };
+    void loadHistory();
+    return () => { cancelled = true; };
+  }, [session?.user.id, tripStatus]);
+
+  // US07: Load GPS samples only for the selected driver's trip.
+  const selectedTripId = selectedTrip?.id;
+  const currentDriverId = session?.user.id;
+  const selectedTripOwned = !!selectedTripId &&
+    history?.driverId === currentDriverId &&
+    history?.trips.some(trip => trip.id === selectedTripId) === true;
+
+  useEffect(() => {
+    if (!currentDriverId || !selectedTripId || !selectedTripOwned || tripStatus !== 'idle') {
+      setSampleResult(null);
+      return;
+    }
+    let cancelled = false;
+    const key = { driverId: currentDriverId, tripId: selectedTripId, attempt: sampleAttempt };
+    setSampleResult({ ...key, samples: [], loading: true, error: null });
+    const loadSamples = async () => {
+      try {
+        const samples = await getTripSamples(selectedTripId);
+        if (!cancelled) {
+          setSampleResult({ ...key, samples, loading: false, error: null });
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setSampleResult({ ...key, samples: [], loading: false,
+            error: error instanceof Error ? error.message : 'Unable to load GPS samples.' });
+        }
+      }
+    };
+    void loadSamples();
+    return () => { cancelled = true; };
+  }, [currentDriverId, selectedTripId, selectedTripOwned, sampleAttempt, tripStatus]);
+
+  const visibleSamples = sampleResult &&
+    sampleResult.driverId === currentDriverId &&
+    sampleResult.tripId === selectedTripId &&
+    sampleResult.attempt === sampleAttempt ? sampleResult : null;
 
   // Recover a pending or interrupted trip after reopening.
   useEffect(() => {
@@ -696,18 +784,45 @@ function App() {
           <ActivityIndicator size="large" />
         ) : session ? (
           tripStatus !== 'idle' ? (
-            <ActiveTripScreen
-              elapsedMilliseconds={elapsedMilliseconds}
-              status={tripStatus}
-              onStopTrip={handleStopTrip}
-              onRetrySave={handleRetrySave}
-              saveStatus={saveStatus}
-              recordingStatus={completedRecordingStatus}
-              errorMessage={
-                locationDisabled
-                  ? LOCATION_DISABLED_MESSAGE
-                  : locationError
-              }
+            <>
+              <ActiveTripScreen
+                elapsedMilliseconds={elapsedMilliseconds}
+                status={tripStatus}
+                onStopTrip={handleStopTrip}
+                onRetrySave={handleRetrySave}
+                saveStatus={saveStatus}
+                recordingStatus={completedRecordingStatus}
+                errorMessage={
+                  locationDisabled
+                    ? LOCATION_DISABLED_MESSAGE
+                    : locationError
+                }
+              />
+              {tripStatus === 'stopped' && saveStatus === 'saved' && (
+                <Pressable
+                  style={styles.switchButton}
+                  accessibilityRole="button"
+                  testID="return-to-dashboard"
+                  onPress={() => {
+                    resetTripInterface();
+                    setRestoredUserId(session.user.id);
+                  }}
+                >
+                  <Text style={styles.switchText}>Return to Dashboard</Text>
+                </Pressable>
+              )}
+            </>
+          ) : selectedTrip && selectedTripOwned ? (
+            <TripDetailsScreen
+              trip={selectedTrip}
+              samples={visibleSamples?.samples ?? []}
+              isLoadingSamples={visibleSamples?.loading ?? true}
+              samplesError={visibleSamples?.error ?? null}
+              onRetrySamples={() => setSampleAttempt(value => value + 1)}
+              onBack={() => {
+                setSampleResult(null);
+                setSelectedTrip(null);
+              }}
             />
           ) : showSharingSettings ? (
             // US11: Driver Sharing Settings screen.
@@ -719,6 +834,10 @@ function App() {
               <DriverDashboard
                 onStartTrip={handleStartTrip}
                 isStartingTrip={isStartingTrip}
+                trips={history?.driverId === session.user.id ? history.trips : []}
+                isLoadingTrips={!history || history.driverId !== session.user.id || history.loading}
+                tripHistoryError={history?.driverId === session.user.id ? history.error : null}
+                onSelectTrip={setSelectedTrip}
                 onSharingSettings={() => setShowSharingSettings(true)}
               />
 

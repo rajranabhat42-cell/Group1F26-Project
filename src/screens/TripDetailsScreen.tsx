@@ -1,0 +1,109 @@
+/**
+ * File Name: TripDetailsScreen.tsx
+ * Project: Mobile Driver Analytics System
+ * Description: Displays trip details, route and statistics.
+ * User Story: US07 / AB#45
+ */
+import React from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import TripRoute from '../components/TripRoute';
+import { formatTripDistance, formatTripDuration, type TripHistoryItem } from '../services/TripHistoryService';
+import { calculateTripStatistics } from '../services/TripStatisticsService';
+import type { LocationSample } from '../services/TripLocationTracker';
+
+type TripDetailsScreenProps = {
+  trip: TripHistoryItem;
+  samples?: LocationSample[];
+  isLoadingSamples?: boolean;
+  samplesError?: string | null;
+  onRetrySamples?: () => void;
+  onBack: () => void;
+};
+
+function validMeasurement(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function formatDate(value: string | null): string {
+  if (!value) return 'Unavailable';
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : 'Unavailable';
+}
+
+function TripDetailsScreen({ trip, samples = [], isLoadingSamples = false, samplesError = null, onRetrySamples, onBack }: TripDetailsScreenProps) {
+  const statistics = calculateTripStatistics(samples);
+  const samplesAvailable = !isLoadingSamples && !samplesError;
+  const distance = validMeasurement(trip.distanceKm) ? trip.distanceKm :
+    samplesAvailable && statistics.totalSamples >= 2 ? statistics.distanceKm : null;
+  const minutes = validMeasurement(trip.durationSeconds) ? Math.floor(trip.durationSeconds / 60) : null;
+  const duration = minutes === null ? formatTripDuration(trip.startedAt, trip.endedAt) : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  const recordingStatus = trip.recordingStatus === 'incomplete' || !trip.endedAt ? 'Incomplete' :
+    trip.recordingStatus === 'stopped' ? 'Completed' : 'Unknown';
+  const formatSpeed = (speed: number | null) => validMeasurement(speed) ? `${speed.toFixed(1)} km/h` : 'Unavailable';
+
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content} testID="trip-details-screen">
+      <Pressable style={styles.backButton} onPress={onBack} accessibilityRole="button" testID="back-to-history">
+        <Text style={styles.backText}>Back to Dashboard</Text>
+      </Pressable>
+      <Text style={styles.title}>Trip Details</Text>
+      <Text style={styles.subtitle}>Review your recorded journey</Text>
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Trip Summary</Text>
+        <Text style={styles.label}>Start Time</Text>
+        <Text style={styles.value}>{formatDate(trip.startedAt)}</Text>
+        <Text style={styles.label}>End Time</Text>
+        <Text style={styles.value}>{formatDate(trip.endedAt)}</Text>
+        <Text style={styles.label}>Distance</Text>
+        <Text style={styles.value} testID="trip-distance">{formatTripDistance(distance)}</Text>
+        <Text style={styles.label}>Duration</Text>
+        <Text style={styles.value} testID="trip-duration">{duration}</Text>
+        <Text style={styles.label}>Save Status</Text>
+        <Text style={styles.savedText}>Saved</Text>
+        <Text style={styles.label}>Recording Status</Text>
+        <Text style={recordingStatus === 'Completed' ? styles.savedText : styles.value} testID="recording-status">{recordingStatus}</Text>
+      </View>
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Trip Route</Text>
+        {isLoadingSamples ? <Text style={styles.placeholder}>Loading GPS route...</Text> : samplesError ? (
+          <View>
+            <Text style={styles.errorText}>{samplesError}</Text>
+            {onRetrySamples && <Pressable style={styles.retryButton} onPress={onRetrySamples} accessibilityRole="button" testID="retry-trip-samples"><Text style={styles.backText}>Retry</Text></Pressable>}
+          </View>
+        ) : <TripRoute samples={samples} />}
+      </View>
+      <View style={styles.card} testID="driving-statistics">
+        <Text style={styles.sectionTitle}>Driving Statistics</Text>
+        {isLoadingSamples ? <Text style={styles.placeholder}>Loading driving statistics...</Text> : samplesError ? <Text style={styles.errorText}>Unable to load driving statistics.</Text> : (
+          <>
+            <Text style={styles.label}>Average Recorded Speed</Text>
+            <Text style={styles.value}>{formatSpeed(statistics.averageSpeedKmh)}</Text>
+            <Text style={styles.label}>Maximum Speed</Text>
+            <Text style={styles.value}>{formatSpeed(statistics.maximumSpeedKmh)}</Text>
+            <Text style={styles.label}>GPS Samples Recorded</Text>
+            <Text style={styles.value}>{statistics.totalSamples}</Text>
+            {statistics.totalSamples === 0 && <Text style={styles.placeholder}>No GPS measurements available.</Text>}
+          </>
+        )}
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: '#F5F0E8' },
+  content: { padding: 20, paddingTop: 48 },
+  title: { fontSize: 28, fontWeight: '700', color: '#3E2C23' },
+  subtitle: { fontSize: 15, color: '#7A6555', marginTop: 4, marginBottom: 24 },
+  backButton: { backgroundColor: '#FF6B20', borderRadius: 10, padding: 14, marginBottom: 24, alignItems: 'center' },
+  backText: { color: '#14233D', fontWeight: '700', fontSize: 15 },
+  card: { backgroundColor: '#FFFFFF', borderRadius: 12, padding: 16, marginBottom: 16, borderWidth: 1, borderColor: '#E3D9CC' },
+  sectionTitle: { fontSize: 18, fontWeight: '600', color: '#3E2C23', marginBottom: 12 },
+  label: { fontSize: 14, color: '#7A6555', marginTop: 10 },
+  value: { fontSize: 16, fontWeight: '600', color: '#3E2C23', marginTop: 4 },
+  savedText: { fontSize: 16, fontWeight: '600', color: '#16A34A', marginTop: 4 },
+  placeholder: { fontSize: 14, color: '#7A6555', paddingVertical: 16, textAlign: 'center' },
+  errorText: { fontSize: 14, color: '#B91C1C', marginVertical: 8 },
+  retryButton: { backgroundColor: '#FF6B20', borderRadius: 10, padding: 12, alignItems: 'center', marginTop: 10 },
+});
+export default TripDetailsScreen;
