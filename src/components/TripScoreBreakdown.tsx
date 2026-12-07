@@ -10,7 +10,7 @@
  */
 
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { TripScoreState } from '../hooks/useTripScore';
 import type {
@@ -24,6 +24,9 @@ type TripScoreBreakdownProps = {
 };
 
 type UnavailableResult = Extract<TripScoreResult, { status: 'unavailable' }>;
+
+const OSM_COPYRIGHT_URL = 'https://www.openstreetmap.org/copyright';
+const OSM_FIX_MAP_URL = 'https://www.openstreetmap.org/fixthemap';
 
 function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
@@ -156,6 +159,28 @@ function TripScoreBreakdown({ state, onRetry }: TripScoreBreakdownProps) {
       )}
 
       {state.status === 'loaded' && <ScoreContent result={state.result} />}
+
+      {/* Speed limits come from OpenStreetMap, which requires this credit. */}
+      {state.status === 'loaded' && (
+        <Text style={styles.attribution} testID="osm-attribution">
+          Speed limits: ©{' '}
+          <Text
+            style={styles.link}
+            accessibilityRole="link"
+            onPress={() => Linking.openURL(OSM_COPYRIGHT_URL)}
+          >
+            OpenStreetMap
+          </Text>{' '}
+          contributors (ODbL).{' '}
+          <Text
+            style={styles.link}
+            accessibilityRole="link"
+            onPress={() => Linking.openURL(OSM_FIX_MAP_URL)}
+          >
+            Report a map error
+          </Text>
+        </Text>
+      )}
     </View>
   );
 }
@@ -242,6 +267,15 @@ const styles = StyleSheet.create({
     color: '#14233D',
     fontWeight: '700',
     fontSize: 15,
+  },
+  attribution: {
+    fontSize: 12,
+    color: '#7A6555',
+    marginTop: 12,
+  },
+  link: {
+    color: '#3E2C23',
+    textDecorationLine: 'underline',
   },
 });
 

@@ -95,7 +95,7 @@ The calculator is a plain function. It does not use React Native, Supabase, netw
 These are outside this checkpoint and still need team decisions or later work:
 
 - **Event detection:** how speeding, harsh braking and rapid acceleration events are found in the trip data, including any thresholds.
-- **Speed-limit source:** which mapping or speed-limit service is used. Speeding cannot be judged without it.
+- **Speed-limit source:** now OpenStreetMap, matched through the FOSSGIS Valhalla server after a trip is saved (`SpeedLimitLookupService.ts`). Only confident matches with a tagged numeric limit are saved to `trip_samples` with source `openstreetmap`. Missing, ambiguous or failed lookups stay unavailable. The app must show the OpenStreetMap credit (on the Trip Score card).
 - **Sufficiency thresholds:** what counts as "not enough data" (for example a minimum trip length or number of GPS samples). The calculator only accepts an explicit `insufficientData` result.
 - **Saved-trip integration:** saving and loading scores with the trip in Supabase, and recalculating when analysis changes.
 - **Ownership enforcement:** making sure a driver can only see their own trip score. This calculator does **not** enforce ownership. That will be done with database access rules and verified later.

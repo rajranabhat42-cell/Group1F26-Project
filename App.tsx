@@ -35,6 +35,7 @@ import {
   type TripSaveRequest,
   type SavedRecordingStatus,
 } from './src/services/TripPersistenceService';
+import { enrichSavedTripSpeedLimits } from './src/services/SpeedLimitLookupService';
 
 import {
   storePendingTrip,
@@ -512,6 +513,9 @@ function App() {
         console.warn('Unable to clear saved trip backup:', error);
       }
 
+      // Look up road speed limits in the background so saving never waits.
+      enrichSavedTripSpeedLimits(trip).catch(() => undefined);
+
       if (signedInDriverRef.current === driverId) {
         setSaveStatus('saved');
         setPendingTrip(null);
@@ -715,6 +719,9 @@ function App() {
       } catch (error) {
         console.warn('Unable to clear saved trip backup:', error);
       }
+
+      // Look up road speed limits in the background so saving never waits.
+      enrichSavedTripSpeedLimits(pendingTrip).catch(() => undefined);
 
       if (signedInDriverRef.current === driverId) {
         setSaveStatus('saved');
