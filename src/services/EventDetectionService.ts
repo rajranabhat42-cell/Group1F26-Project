@@ -1,4 +1,3 @@
-
 import type { DrivingSample } from './TripRecordingManager';
 
 export type DrivingEventType =
@@ -6,7 +5,8 @@ export type DrivingEventType =
   | 'harsh_braking'
   | 'rapid_acceleration';
 
-export interface EventDetectionSample extends DrivingSample {
+export interface EventDetectionSample
+  extends DrivingSample {
   sequenceNo: number;
   roadSpeedLimitKmh: number | null;
   speedLimitSource: string | null;
@@ -29,6 +29,10 @@ export class EventDetectionService {
   private readonly HARSH_BRAKING_THRESHOLD = -3.0;
   private readonly RAPID_ACCELERATION_THRESHOLD = 3.0;
 
+  // Prevent floating-point conversion errors
+  // from incorrectly triggering speeding events.
+  private readonly SPEED_COMPARISON_TOLERANCE = 0.000001;
+
   detectEvents(
     samples: EventDetectionSample[],
   ): DetectedDrivingEvent[] {
@@ -38,7 +42,8 @@ export class EventDetectionService {
       const speed = sample.speedMetersPerSecond;
       const speedLimit = sample.roadSpeedLimitKmh;
 
-      // Detect speeding only when valid speed-limit data exists.
+      // Detect speeding only when valid
+      // speed limit information exists.
       if (
         speed !== null &&
         Number.isFinite(speed) &&
@@ -51,9 +56,12 @@ export class EventDetectionService {
       ) {
         const speedKmh = speed * 3.6;
 
+        const threshold =
+          speedLimit + this.SPEEDING_THRESHOLD_KMH;
+
         if (
-          speedKmh >
-          speedLimit + this.SPEEDING_THRESHOLD_KMH
+          speedKmh - threshold >
+          this.SPEED_COMPARISON_TOLERANCE
         ) {
           events.push({
             eventType: 'speeding',
@@ -62,8 +70,7 @@ export class EventDetectionService {
             longitude: sample.longitude,
             measuredValue: speedKmh,
             unit: 'km/h',
-            threshold:
-              speedLimit + this.SPEEDING_THRESHOLD_KMH,
+            threshold,
             sequenceNo: sample.sequenceNo,
             speedLimitKmh: speedLimit,
           });
@@ -80,7 +87,7 @@ export class EventDetectionService {
         continue;
       }
 
-      // Harsh braking.
+      // Detect harsh braking.
       if (
         acceleration <= this.HARSH_BRAKING_THRESHOLD
       ) {
@@ -97,9 +104,10 @@ export class EventDetectionService {
         });
       }
 
-      // Rapid acceleration.
+      // Detect rapid acceleration.
       if (
-        acceleration >= this.RAPID_ACCELERATION_THRESHOLD
+        acceleration >=
+        this.RAPID_ACCELERATION_THRESHOLD
       ) {
         events.push({
           eventType: 'rapid_acceleration',
@@ -108,7 +116,8 @@ export class EventDetectionService {
           longitude: sample.longitude,
           measuredValue: acceleration,
           unit: 'm/s²',
-          threshold: this.RAPID_ACCELERATION_THRESHOLD,
+          threshold:
+            this.RAPID_ACCELERATION_THRESHOLD,
           sequenceNo: sample.sequenceNo,
           speedLimitKmh: null,
         });
