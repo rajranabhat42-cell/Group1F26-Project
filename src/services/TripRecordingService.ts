@@ -1,10 +1,10 @@
-import { supabase } from '../supabase';
+
+
 import { requestLocationPermission } from './locationPermission';
 import {
   EventDetectionService,
   type DetectedDrivingEvent,
 } from './EventDetectionService';
-
 import {
   TripLocationTracker,
   type LocationSample,
@@ -17,8 +17,32 @@ import {
   type TripSession,
 } from './TripRecordingManager';
 
+declare const crypto: {
+  getRandomValues<T extends ArrayBufferView>(array: T): T;
+};
+
+const generateTripId = (): string => {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+  const hex = Array.from(bytes, byte =>
+    byte.toString(16).padStart(2, '0'),
+  );
+
+  return [
+    hex.slice(0, 4).join(''),
+    hex.slice(4, 6).join(''),
+    hex.slice(6, 8).join(''),
+    hex.slice(8, 10).join(''),
+    hex.slice(10, 16).join(''),
+  ].join('-');
+};
+
 export class TripRecordingService {
-  private readonly manager = new TripRecordingManager();
+  private manager = new TripRecordingManager();
   private readonly tracker = new TripLocationTracker();
   private readonly eventDetector = new EventDetectionService();
   private starting = false;
@@ -31,22 +55,11 @@ export class TripRecordingService {
       throw new Error('A trip is already active or awaiting processing.');
     }
 
-    this.starting = true;
-    const { data: trip, error } = await supabase
-  .from('trips')
-  .insert({
-    driver_id: driverId,
-    start_time: new Date().toISOString(),
-    time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    recording_status: 'recording',
-    analysis_status: 'pending',
-  })
-  .select('id')
-  .single();
+    if (!driverId) {
+      throw new Error('A valid driver ID is required to start a trip.');
+    }
 
-if (error || !trip) {
-  throw new Error(error?.message ?? 'Failed to create trip.');
-}
+    this.starting = true;
 
     try {
       const permission = await requestLocationPermission();
@@ -56,11 +69,12 @@ if (error || !trip) {
           `Precise location permission is required. Status: ${permission}`,
         );
       }
-      
+
+      const tripId = generateTripId();
+
       const pendingSamples: LocationSample[] = [];
       let permissionLostDuringStartup = false;
 
-      // Preserve location updates received during watcher initialization.
       this.tracker.start(
         sample => {
           if (this.manager.getStatus() === 'recording') {
@@ -69,7 +83,6 @@ if (error || !trip) {
             pendingSamples.push(sample);
           }
         },
-
         error => {
           const status = this.manager.getStatus();
 
@@ -81,15 +94,19 @@ if (error || !trip) {
             permissionLostDuringStartup = true;
           }
 
-          // Stop recording when location permission is lost.
           if (error.code === 1 && status === 'recording') {
-            this.stopTrip();
-            this.stopTrip().catch(e =>
-            onError({ code: 0, message: `Failed to save trip: ${e.message}` }),
-  );
+            this.stopTrip().catch(saveError => {
+              onError({
+                code: 0,
+                message: `Failed to stop trip: ${
+                  saveError instanceof Error
+                    ? saveError.message
+                    : String(saveError)
+                }`,
+              });
+            });
           }
 
-          // Notify the caller of the location error.
           onError(error);
         },
       );
@@ -100,9 +117,8 @@ if (error || !trip) {
       }
 
       try {
-        this.manager.startTrip(trip.id);
+        this.manager.startTrip(tripId);
 
-        // Add measurements received before the session became active.
         for (const sample of pendingSamples) {
           this.manager.recordSample(sample);
         }
@@ -110,13 +126,15 @@ if (error || !trip) {
         this.tracker.stop();
         throw error;
       }
-
+    } catch (error) {
+      this.tracker.stop();
+      throw error;
     } finally {
       this.starting = false;
     }
   }
 
-    async stopTrip(): Promise<void> {
+  async stopTrip(): Promise<void> {
     if (this.manager.getStatus() !== 'recording') {
       throw new Error('No active trip to stop.');
     }
@@ -124,57 +142,18 @@ if (error || !trip) {
     this.manager.stopTrip();
     this.tracker.stop();
 
-    const session = this.manager.getSession();
-    const samples = this.manager.getSamples();
-
-    if (!session) {
+    if (!this.manager.getSession()) {
       throw new Error('Trip session could not be retrieved.');
     }
+  }
 
-    // Save recorded GPS measurements to Supabase.
-    if (samples.length > 0) {
-      const { error } = await supabase
-        .from('trip_samples')
-        .insert(
-          samples.map(sample => ({
-            trip_id: session.tripId,
-            sequence_no: sample.sequenceNo,
-            recorded_at: new Date(sample.timestamp).toISOString(),
-            latitude: sample.latitude,
-            longitude: sample.longitude,
-            speed_kmh:
-              sample.speedMetersPerSecond === null
-                ? null
-                : sample.speedMetersPerSecond * 3.6,
-            acceleration_mps2:
-              sample.accelerationMetersPerSecondSquared,
-            accuracy_m: sample.accuracyMeters,
-            road_speed_limit_kmh: sample.roadSpeedLimitKmh,
-            speed_limit_source: sample.speedLimitSource,
-          })),
-        );
-
-      if (error) {
-        throw new Error(
-          `Failed to save trip measurements: ${error.message}`,
-        );
-      }
+  resetTrip(): void {
+    if (this.starting || this.manager.getStatus() === 'recording') {
+      throw new Error('Cannot reset an active trip.');
     }
 
-    // Update the trip recording status in Supabase.
-    const { error: updateError } = await supabase
-      .from('trips')
-      .update({
-        end_time: new Date().toISOString(),
-        recording_status: 'stopped',
-      })
-      .eq('id', session.tripId);
-
-    if (updateError) {
-      throw new Error(
-        `Failed to update trip status: ${updateError.message}`,
-      );
-    }
+    this.tracker.stop();
+    this.manager = new TripRecordingManager();
   }
 
   getStatus(): RecordingStatus {
@@ -190,8 +169,8 @@ if (error || !trip) {
   }
 
   getDetectedEvents(): DetectedDrivingEvent[] {
-  return this.eventDetector.detectEvents(this.manager.getSamples());
-}
+    return this.eventDetector.detectEvents(this.manager.getSamples());
+  }
 
   getElapsedTime(): number {
     return this.manager.getElapsedTime();

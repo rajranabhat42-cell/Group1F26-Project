@@ -35,7 +35,6 @@ jest.mock('@react-native-community/geolocation', () => ({
   },
 }));
 
-
 jest.mock('react-native-device-info', () => ({
   __esModule: true,
   default: {
@@ -43,6 +42,34 @@ jest.mock('react-native-device-info', () => ({
   },
 }));
 
+/*
+ * Mock AsyncStorage using an in-memory Map.
+ * This lets Jest simulate storing and recovering trips.
+ */
+jest.mock('@react-native-async-storage/async-storage', () => {
+  const storage = new Map<string, string>();
+
+  return {
+    __esModule: true,
+    default: {
+      getItem: jest.fn(async (key: string) => {
+        return storage.get(key) ?? null;
+      }),
+
+      setItem: jest.fn(async (key: string, value: string) => {
+        storage.set(key, value);
+      }),
+
+      removeItem: jest.fn(async (key: string) => {
+        storage.delete(key);
+      }),
+
+      clear: jest.fn(async () => {
+        storage.clear();
+      }),
+    },
+  };
+});
 
 test('renders correctly', async () => {
   await ReactTestRenderer.act(async () => {
