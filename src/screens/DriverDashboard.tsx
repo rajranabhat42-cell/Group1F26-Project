@@ -1,12 +1,12 @@
+
 /**
  * File Name: DriverDashboard.tsx
  * Project: Mobile Driver Analytics System
- * Author: Jacob Fonseca
- * Description: Displays the driver dashboard and trip history.
- * User Story: US03 / AB#17, US07 / AB#44
+ * Description: Driver dashboard, trip history,
+ * test trip simulation, and trip comparison.
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -18,8 +18,16 @@ import {
 import {
   formatTripDuration,
   formatTripDistance,
+  getTripSamples,
   type TripHistoryItem,
 } from '../services/TripHistoryService';
+
+import type {
+  ComparedTrip,
+} from '../services/TripComparisonService';
+
+import TripComparisonScreen from './TripComparisonScreen';
+import TestTripSimulationScreen from './TestTripSimulationScreen';
 
 type DriverDashboardProps = {
   onStartTrip?: () => void;
@@ -42,6 +50,55 @@ function DriverDashboard({
   onRetryTrips,
   onSharingSettings,
 }: DriverDashboardProps) {
+  const [showTestSimulation, setShowTestSimulation] =
+    useState(false);
+
+  const [showTripComparison, setShowTripComparison] =
+    useState(false);
+
+  // Uses the existing authenticated trip service.
+  // getTripSamples verifies that the signed-in driver
+  // owns the trip before returning GPS measurements.
+  const loadTripForComparison = async (
+    tripId: string,
+  ): Promise<ComparedTrip> => {
+    const trip = trips.find(item => item.id === tripId);
+
+    if (!trip) {
+      throw new Error('Trip not found.');
+    }
+
+    const samples = await getTripSamples(tripId);
+
+    return {
+      trip,
+      samples,
+    };
+  };
+
+  // Professor CSV simulation.
+  // Completely separate from real trip recording.
+  if (showTestSimulation) {
+    return (
+      <TestTripSimulationScreen
+        onBack={() => setShowTestSimulation(false)}
+      />
+    );
+  }
+
+  // Compare two saved trips.
+  if (showTripComparison) {
+    return (
+      <TripComparisonScreen
+        trips={trips}
+        isLoadingTrips={isLoadingTrips}
+        tripsError={tripHistoryError}
+        onRetryTrips={onRetryTrips}
+        loadTrip={loadTripForComparison}
+        onBack={() => setShowTripComparison(false)}
+      />
+    );
+  }
 
   // Display newest trips first.
   const sortedTrips = [...trips].sort(
@@ -67,7 +124,7 @@ function DriverDashboard({
         </Text>
       </View>
 
-      {/* Start Trip action */}
+      {/* Real GPS recording */}
       <Pressable
         style={[
           styles.startTripButton,
@@ -87,7 +144,41 @@ function DriverDashboard({
         </Text>
       </Pressable>
 
-      {/* Sharing Settings navigation */}
+      {/* Professor test trip */}
+      <Pressable
+        style={styles.simulationButton}
+        onPress={() => setShowTestSimulation(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Test Trip Simulation"
+        testID="test-trip-simulation-button"
+      >
+        <Text style={styles.simulationButtonText}>
+          Test Trip Simulation
+        </Text>
+
+        <Text style={styles.simulationSubtitle}>
+          Analyze professor-provided GPS data
+        </Text>
+      </Pressable>
+
+      {/* Trip Comparison */}
+      <Pressable
+        style={styles.comparisonButton}
+        onPress={() => setShowTripComparison(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Compare Trips"
+        testID="open-trip-comparison-button"
+      >
+        <Text style={styles.comparisonButtonText}>
+          Compare Trips
+        </Text>
+
+        <Text style={styles.comparisonSubtitle}>
+          Compare statistics from two saved trips
+        </Text>
+      </Pressable>
+
+      {/* Sharing Settings */}
       <Pressable
         style={styles.sharingButton}
         onPress={onSharingSettings}
@@ -101,7 +192,7 @@ function DriverDashboard({
         </Text>
       </Pressable>
 
-      {/* Trip History section */}
+      {/* Trip History */}
       <View
         style={styles.section}
         testID="trip-history-section"
@@ -250,7 +341,7 @@ const styles = StyleSheet.create({
     paddingVertical: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 24,
+    marginBottom: 12,
   },
   startTripButtonText: {
     color: '#14233D',
@@ -259,6 +350,59 @@ const styles = StyleSheet.create({
   },
   disabledButton: {
     opacity: 0.5,
+  },
+  simulationButton: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#14233D',
+    borderWidth: 2,
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  simulationButtonText: {
+    color: '#14233D',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  simulationSubtitle: {
+    color: '#667085',
+    fontSize: 12,
+    marginTop: 4,
+  },
+  comparisonButton: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#FF6B20',
+    borderWidth: 2,
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  comparisonButtonText: {
+    color: '#14233D',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  comparisonSubtitle: {
+    color: '#667085',
+    fontSize: 12,
+    marginTop: 4,
+  },
+  sharingButton: {
+    backgroundColor: '#14233D',
+    borderRadius: 14,
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 24,
+  },
+  sharingButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
   },
   tripCard: {
     backgroundColor: '#F5F0E8',
@@ -300,7 +444,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: '#16A34A',
-    marginTop: 4,
   },
   retryButton: {
     backgroundColor: '#FF6B20',
@@ -313,22 +456,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#14233D',
-      },
-
-  // Sharing Settings button styles
-  sharingButton: {
-    backgroundColor: '#14233D',
-    borderRadius: 14,
-    paddingVertical: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 24,
-  },
-
-  sharingButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '700',
   },
 });
 
