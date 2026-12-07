@@ -1,13 +1,11 @@
-
 /**
  * File Name: ConsentingCustomersScreen.tsx
  * Project: Mobile Driver Analytics System
  * Author: Kadeema Wakha
- * User Story: US12 / AB#57
- * Task: AB#70
+ * User Stories: US12, US13
  *
- * Displays customers who have active consent
- * for the authenticated insurance administrator.
+ * Displays consenting customers and allows insurance
+ * administrators to select a customer for driving analysis.
  */
 
 import React, {
@@ -31,7 +29,13 @@ import {
   type ConsentingCustomer,
 } from '../services/ConsentingCustomerService';
 
-function ConsentingCustomersScreen() {
+type ConsentingCustomersScreenProps = {
+  onSelectCustomer?: (driverId: string) => void;
+};
+
+function ConsentingCustomersScreen({
+  onSelectCustomer,
+}: ConsentingCustomersScreenProps) {
   const [customers, setCustomers] = useState<
     ConsentingCustomer[]
   >([]);
@@ -77,7 +81,7 @@ function ConsentingCustomersScreen() {
 
   // Load customers when the screen opens.
   useEffect(() => {
-    void loadCustomers();
+    loadCustomers();
 
     return () => {
       requestId.current += 1;
@@ -95,15 +99,19 @@ function ConsentingCustomersScreen() {
     return date.toLocaleDateString();
   };
 
-  // Display an individual customer.
+  // Display an individual selectable customer.
   const renderCustomer = ({
     item,
   }: {
     item: ConsentingCustomer;
   }) => (
-    <View
+    <Pressable
       style={styles.customerCard}
       testID={`customer-${item.driverId}`}
+      accessibilityRole="button"
+      accessibilityLabel={`View ${item.fullName}'s driving information`}
+      disabled={!onSelectCustomer}
+      onPress={() => onSelectCustomer?.(item.driverId)}
     >
       <View style={styles.cardHeader}>
         <Text style={styles.customerName}>
@@ -138,7 +146,19 @@ function ConsentingCustomersScreen() {
       <Text style={styles.detailValue}>
         {item.scope || 'Unavailable'}
       </Text>
-    </View>
+
+      {onSelectCustomer && (
+        <View style={styles.customerAction}>
+          <Text style={styles.customerActionText}>
+            View Driving Information
+          </Text>
+
+          <Text style={styles.customerActionArrow}>
+            ›
+          </Text>
+        </View>
+      )}
+    </Pressable>
   );
 
   return (
@@ -372,6 +392,28 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
 
+  customerAction: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    borderTopColor: '#E3D9CC',
+    paddingTop: 14,
+    marginTop: 4,
+  },
+
+  customerActionText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#3E2C23',
+  },
+
+  customerActionArrow: {
+    fontSize: 24,
+    fontWeight: '600',
+    color: '#3E2C23',
+  },
+
   messageContainer: {
     flex: 1,
     justifyContent: 'center',
@@ -402,8 +444,8 @@ const styles = StyleSheet.create({
   },
 
   errorText: {
-    color: '#C0392B',
     fontSize: 14,
+    color: '#C0392B',
     textAlign: 'center',
     marginTop: 12,
   },

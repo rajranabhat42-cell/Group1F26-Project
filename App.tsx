@@ -1,5 +1,10 @@
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -8,32 +13,57 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  View,
 } from 'react-native';
+
 import {
   SafeAreaProvider,
   SafeAreaView,
 } from 'react-native-safe-area-context';
+
 import type { Session } from '@supabase/supabase-js';
 import { v4 as uuidv4 } from 'uuid';
 
 import { supabase } from './src/supabase';
+
 import RegisterScreen from './src/screens/RegisterScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DriverDashboard from './src/screens/DriverDashboard';
 import TripDetailsScreen from './src/screens/TripDetailsScreen';
 import TripEventsScreen from './src/screens/TripEventsScreen';
+import ActiveTripScreen from './src/screens/ActiveTripScreen';
+import SharingSettingsScreen from './src/screens/SharingSettingsScreen';
+import ConsentingCustomersScreen from './src/screens/ConsentingCustomersScreen';
+import InsurerCustomerDetailsScreen from './src/screens/InsurerCustomerDetailsScreen';
+
+import LogoutButton from './src/components/LogoutButton';
+
+import {
+  getUserProfile,
+  type UserProfile,
+} from './src/services/UserProfileService';
+
 import {
   getTripHistory,
   getTripSamples,
   type TripHistoryItem,
 } from './src/services/TripHistoryService';
-import type { DrivingSample } from './src/services/TripRecordingManager';
-import ActiveTripScreen from './src/screens/ActiveTripScreen';
-import SharingSettingsScreen from './src/screens/SharingSettingsScreen';
-import LogoutButton from './src/components/LogoutButton';
-import { TripRecordingService } from './src/services/TripRecordingService';
-import type { LocationTrackingError } from './src/services/TripLocationTracker';
-import { checkLocationAvailability } from './src/services/locationAvailability';
+
+import type {
+  DrivingSample,
+} from './src/services/TripRecordingManager';
+
+import {
+  TripRecordingService,
+} from './src/services/TripRecordingService';
+
+import type {
+  LocationTrackingError,
+} from './src/services/TripLocationTracker';
+
+import {
+  checkLocationAvailability,
+} from './src/services/locationAvailability';
 
 import {
   saveRecordedTrip,
@@ -47,24 +77,75 @@ import {
   clearPendingTrip,
 } from './src/services/TripPendingStorage';
 
-type TripDisplayStatus = 'idle' | 'recording' | 'stopped';
-type TripSaveStatus = 'idle' | 'saving' | 'saved' | 'failed';
+type TripDisplayStatus =
+  | 'idle'
+  | 'recording'
+  | 'stopped';
+
+type TripSaveStatus =
+  | 'idle'
+  | 'saving'
+  | 'saved'
+  | 'failed';
+
+type ProfileResult = {
+  userId: string;
+  attempt: number;
+  profile: UserProfile | null;
+  error: string | null;
+};
 
 const LOCATION_DISABLED_MESSAGE =
   'Android Location is turned off. GPS measurements may be interrupted. ' +
   'Enable Location in Settings to continue collecting driving data.';
 
 function App() {
-  const [session, setSession] = useState<Session | null>(null);
+  const [session, setSession] =
+    useState<Session | null>(null);
 
-  // US07: Incrementing this value reloads trip history.
-  const [historyRetryKey, setHistoryRetryKey] = useState(0);
+  // US12: Authenticated user role.
+  const [profileResult, setProfileResult] =
+    useState<ProfileResult | null>(null);
 
-  // US08: Navigation to driving event analysis.
+  const [profileAttempt, setProfileAttempt] =
+    useState(0);
+
+  // US13: Selected consenting customer.
+  const [selectedCustomer, setSelectedCustomer] =
+    useState<{
+      administratorId: string;
+      driverId: string;
+    } | null>(null);
+
+  const currentUserId = session?.user.id;
+
+  const visibleProfile =
+    profileResult &&
+    profileResult.userId === currentUserId &&
+    profileResult.attempt === profileAttempt
+      ? profileResult
+      : null;
+
+  const isDriver =
+    visibleProfile?.profile?.role === 'Driver';
+
+  const isAdministrator =
+    visibleProfile?.profile?.role ===
+    'InsuranceAdministrator';
+
+  const selectedCustomerId =
+    selectedCustomer?.administratorId === currentUserId
+      ? selectedCustomer?.driverId ?? null
+      : null;
+
+  // US07: Reload trip history.
+  const [historyRetryKey, setHistoryRetryKey] =
+    useState(0);
+
+  // US08: Driving event analysis navigation.
   const [reviewTripId, setReviewTripId] =
     useState<string | null>(null);
 
-  // Remember the ID of a successfully saved recording.
   const [savedTripId, setSavedTripId] =
     useState<string | null>(null);
 
@@ -87,28 +168,29 @@ function App() {
     error: string | null;
   } | null>(null);
 
-  const [sampleAttempt, setSampleAttempt] = useState(0);
-  const [ready, setReady] = useState(false);
-  const [showRegister, setShowRegister] = useState(false);
+  const [sampleAttempt, setSampleAttempt] =
+    useState(0);
+
+  const [ready, setReady] =
+    useState(false);
+
+  const [showRegister, setShowRegister] =
+    useState(false);
 
   // US11: Sharing Settings navigation.
   const [showSharingSettings, setShowSharingSettings] =
     useState(false);
 
-  // Maintain one recording service instance.
   const [tripService] = useState(
     () => new TripRecordingService(),
   );
 
-  // Track the trip saving process.
   const [saveStatus, setSaveStatus] =
     useState<TripSaveStatus>('idle');
 
-  // Preserve unsaved trips for retry.
   const [pendingTrip, setPendingTrip] =
     useState<TripSaveRequest | null>(null);
 
-  // Track which driver's pending trip has been checked.
   const [restoredUserId, setRestoredUserId] =
     useState<string | null>(null);
 
@@ -118,7 +200,9 @@ function App() {
   const [completedRecordingStatus, setCompletedRecordingStatus] =
     useState<SavedRecordingStatus>('stopped');
 
-  const [isStartingTrip, setIsStartingTrip] = useState(false);
+  const [isStartingTrip, setIsStartingTrip] =
+    useState(false);
+
   const [elapsedMilliseconds, setElapsedMilliseconds] =
     useState(0);
 
@@ -128,20 +212,21 @@ function App() {
   const [locationDisabled, setLocationDisabled] =
     useState(false);
 
-  // Keep the same trip ID throughout recording and retries.
-  const activeTripIdRef = useRef<string | null>(null);
-  const activeTripDriverRef = useRef<string | null>(null);
+  // Keep a stable trip ID throughout recording and retries.
+  const activeTripIdRef =
+    useRef<string | null>(null);
 
-  // Ensure local backups are written in order.
+  const activeTripDriverRef =
+    useRef<string | null>(null);
+
   const checkpointWritesRef = useRef<Promise<void>>(
     Promise.resolve(),
   );
 
-  // Prevent duplicate finishing operations.
   const finishingTripRef = useRef(false);
 
-  // Keep track of the authenticated driver.
-  const signedInDriverRef = useRef<string | null>(null);
+  const signedInDriverRef =
+    useRef<string | null>(null);
 
   // Reset the current recording interface on account changes.
   const resetTripInterface = useCallback(() => {
@@ -174,48 +259,131 @@ function App() {
 
   // Authentication handling.
   useEffect(() => {
-    supabase.auth.getSession()
-      .then(({ data }) => {
-        setSession(data.session);
-        setReady(true);
-      })
-      .catch(error => {
-        console.warn('Unable to restore session:', error);
-        setReady(true);
-      });
+    let active = true;
+    let authEventReceived = false;
 
-    const { data: { subscription } } =
-      supabase.auth.onAuthStateChange((event, newSession) => {
-        const newDriverId = newSession?.user.id ?? null;
+    const applySession = (
+      newSession: Session | null,
+    ) => {
+      const newUserId =
+        newSession?.user.id ?? null;
 
-        if (signedInDriverRef.current !== newDriverId) {
-          if (signedInDriverRef.current !== null) {
-            // Preserve the old driver's local backup.
-            resetTripInterface();
-          }
-
-          signedInDriverRef.current = newDriverId;
+      if (signedInDriverRef.current !== newUserId) {
+        if (signedInDriverRef.current !== null) {
+          resetTripInterface();
         }
 
-        setSession(newSession);
-        setReady(true);
+        setProfileResult(null);
+        setSelectedCustomer(null);
+        setShowSharingSettings(false);
+
+        signedInDriverRef.current = newUserId;
+      }
+
+      setSession(newSession);
+      setReady(true);
+    };
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (active && !authEventReceived) {
+          applySession(data.session);
+        }
+      })
+      .catch(error => {
+        if (active && !authEventReceived) {
+          console.warn(
+            'Unable to restore session:',
+            error,
+          );
+
+          setReady(true);
+        }
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(
+      (event, newSession) => {
+        if (!active) {
+          return;
+        }
+
+        authEventReceived = true;
+
+        applySession(newSession);
 
         if (event === 'SIGNED_OUT') {
           setShowRegister(false);
           setShowSharingSettings(false);
+          setSelectedCustomer(null);
         }
-      });
+      },
+    );
 
     return () => {
+      active = false;
       subscription.unsubscribe();
     };
   }, [resetTripInterface]);
+
+  // US12: Retrieve and verify the authenticated user's role.
+  useEffect(() => {
+    if (!currentUserId) {
+      setProfileResult(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadProfile = async () => {
+      try {
+        const profile = await getUserProfile();
+
+        if (cancelled) {
+          return;
+        }
+
+        if (profile.id !== currentUserId) {
+          throw new Error(
+            'Authenticated user changed.',
+          );
+        }
+
+        setProfileResult({
+          userId: currentUserId,
+          attempt: profileAttempt,
+          profile,
+          error: null,
+        });
+      } catch (error) {
+        if (!cancelled) {
+          setProfileResult({
+            userId: currentUserId,
+            attempt: profileAttempt,
+            profile: null,
+            error:
+              error instanceof Error
+                ? error.message
+                : 'Unable to verify user profile.',
+          });
+        }
+      }
+    };
+
+    loadProfile();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId, profileAttempt]);
 
   // US07: Load only the signed-in driver's trips.
   useEffect(() => {
     const driverId = session?.user.id;
 
-    if (!driverId) {
+    if (!driverId || !isDriver) {
       setHistory(null);
       setSelectedTrip(null);
       return;
@@ -254,26 +422,33 @@ function App() {
             driverId,
             trips: [],
             loading: false,
-            error: error instanceof Error
-              ? error.message
-              : 'Unable to load trips.',
+            error:
+              error instanceof Error
+                ? error.message
+                : 'Unable to load trips.',
           });
         }
       }
     };
 
-    void loadHistory();
+    loadHistory();
 
     return () => {
       cancelled = true;
     };
-  }, [session?.user.id, tripStatus, historyRetryKey]);
+  }, [
+    session?.user.id,
+    isDriver,
+    tripStatus,
+    historyRetryKey,
+  ]);
 
-  // US07: Load GPS samples only for the selected driver's trip.
+  // US07: Load GPS samples only for an owned trip.
   const selectedTripId = selectedTrip?.id;
   const currentDriverId = session?.user.id;
 
   const selectedTripOwned =
+    isDriver &&
     !!selectedTripId &&
     history?.driverId === currentDriverId &&
     history?.trips.some(
@@ -282,6 +457,7 @@ function App() {
 
   useEffect(() => {
     if (
+      !isDriver ||
       !currentDriverId ||
       !selectedTripId ||
       !selectedTripOwned ||
@@ -308,7 +484,8 @@ function App() {
 
     const loadSamples = async () => {
       try {
-        const samples = await getTripSamples(selectedTripId);
+        const samples =
+          await getTripSamples(selectedTripId);
 
         if (!cancelled) {
           setSampleResult({
@@ -324,20 +501,22 @@ function App() {
             ...key,
             samples: [],
             loading: false,
-            error: error instanceof Error
-              ? error.message
-              : 'Unable to load GPS samples.',
+            error:
+              error instanceof Error
+                ? error.message
+                : 'Unable to load GPS samples.',
           });
         }
       }
     };
 
-    void loadSamples();
+    loadSamples();
 
     return () => {
       cancelled = true;
     };
   }, [
+    isDriver,
     currentDriverId,
     selectedTripId,
     selectedTripOwned,
@@ -353,11 +532,11 @@ function App() {
       ? sampleResult
       : null;
 
-  // Recover a pending or interrupted trip after reopening.
+  // Recover pending or interrupted driver recordings.
   useEffect(() => {
     const driverId = session?.user.id;
 
-    if (!driverId) {
+    if (!driverId || !isDriver) {
       setRestoredUserId(null);
       return;
     }
@@ -366,7 +545,8 @@ function App() {
 
     const restorePendingTrip = async () => {
       try {
-        const storedTrip = await loadPendingTrip(driverId);
+        const storedTrip =
+          await loadPendingTrip(driverId);
 
         if (cancelled) {
           return;
@@ -385,7 +565,8 @@ function App() {
           setElapsedMilliseconds(
             Math.max(
               0,
-              storedTrip.endedAt - storedTrip.startedAt,
+              storedTrip.endedAt -
+                storedTrip.startedAt,
             ),
           );
 
@@ -415,46 +596,56 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [session?.user.id, tripService]);
+  }, [
+    session?.user.id,
+    isDriver,
+    tripService,
+  ]);
 
   // Save an ordered local snapshot during recording.
-  const saveRecordingCheckpoint = useCallback((
-    driverId: string,
-  ): Promise<void> => {
-    const tripId = activeTripIdRef.current;
-    const tripSession = tripService.getSession();
+  const saveRecordingCheckpoint = useCallback(
+    (driverId: string): Promise<void> => {
+      const tripId = activeTripIdRef.current;
+      const tripSession = tripService.getSession();
 
-    if (
-      !tripId ||
-      !tripSession ||
-      activeTripDriverRef.current !== driverId
-    ) {
-      return Promise.resolve();
-    }
+      if (
+        !tripId ||
+        !tripSession ||
+        activeTripDriverRef.current !== driverId
+      ) {
+        return Promise.resolve();
+      }
 
-    const checkpoint: TripSaveRequest = {
-      tripId,
-      startedAt: tripSession.startedAt,
-      endedAt:
-        tripSession.endedAt ??
-        Math.max(Date.now(), tripSession.startedAt),
-      distanceKm: null,
-      timeZone:
-        Intl.DateTimeFormat()
-          .resolvedOptions()
-          .timeZone || 'UTC',
-      samples: tripService.getSamples(),
-      recordingStatus: 'incomplete',
-    };
+      const checkpoint: TripSaveRequest = {
+        tripId,
+        startedAt: tripSession.startedAt,
+        endedAt:
+          tripSession.endedAt ??
+          Math.max(
+            Date.now(),
+            tripSession.startedAt,
+          ),
+        distanceKm: null,
+        timeZone:
+          Intl.DateTimeFormat()
+            .resolvedOptions()
+            .timeZone || 'UTC',
+        samples: tripService.getSamples(),
+        recordingStatus: 'incomplete',
+      };
 
-    const nextWrite = checkpointWritesRef.current
-      .catch(() => undefined)
-      .then(() => storePendingTrip(driverId, checkpoint));
+      const nextWrite = checkpointWritesRef.current
+        .catch(() => undefined)
+        .then(() =>
+          storePendingTrip(driverId, checkpoint),
+        );
 
-    checkpointWritesRef.current = nextWrite;
+      checkpointWritesRef.current = nextWrite;
 
-    return nextWrite;
-  }, [tripService]);
+      return nextWrite;
+    },
+    [tripService],
+  );
 
   // Refresh the timer during recording.
   useEffect(() => {
@@ -477,7 +668,11 @@ function App() {
   useEffect(() => {
     const driverId = session?.user.id;
 
-    if (tripStatus !== 'recording' || !driverId) {
+    if (
+      !isDriver ||
+      tripStatus !== 'recording' ||
+      !driverId
+    ) {
       return;
     }
 
@@ -486,18 +681,21 @@ function App() {
         return;
       }
 
-      saveRecordingCheckpoint(driverId).catch(error => {
-        console.warn(
-          'Recording checkpoint failed:',
-          error,
-        );
-      });
+      saveRecordingCheckpoint(driverId).catch(
+        error => {
+          console.warn(
+            'Recording checkpoint failed:',
+            error,
+          );
+        },
+      );
     }, 2000);
 
     return () => {
       clearInterval(interval);
     };
   }, [
+    isDriver,
     tripStatus,
     session?.user.id,
     tripService,
@@ -550,14 +748,12 @@ function App() {
       }
     };
 
-    // Check immediately while recording.
     checkLocation();
 
     const interval = setInterval(() => {
       checkLocation();
     }, 5000);
 
-    // Check again after returning from Android Settings.
     const subscription = AppState.addEventListener(
       'change',
       nextState => {
@@ -574,14 +770,7 @@ function App() {
     };
   }, [tripStatus, tripService]);
 
-  /**
-   * Save a manually stopped or interrupted trip.
-   *
-   * Timing logs identify whether slow saving comes from:
-   * 1. Waiting for local checkpoints.
-   * 2. Writing the final trip to local storage.
-   * 3. Uploading the trip to Supabase.
-   */
+  // US06: Save a completed or interrupted trip.
   const finishAndSaveTrip = async (
     recordingStatus: SavedRecordingStatus,
   ) => {
@@ -597,11 +786,15 @@ function App() {
     setElapsedMilliseconds(
       tripService.getElapsedTime(),
     );
+
     setTripStatus('stopped');
-    setCompletedRecordingStatus(recordingStatus);
+
+    setCompletedRecordingStatus(
+      recordingStatus,
+    );
+
     setSaveStatus('saving');
 
-    // DIAGNOSTIC: Start the total save timer.
     const totalSaveStart = Date.now();
 
     console.log('[US06] Trip saving started');
@@ -622,7 +815,6 @@ function App() {
         );
       }
 
-      // Preserve the original recording ID and measurements.
       const trip: TripSaveRequest = {
         tripId,
         startedAt: tripSession.startedAt,
@@ -638,15 +830,17 @@ function App() {
 
       setPendingTrip(trip);
 
-      // DIAGNOSTIC 1: Wait for local backups.
+      // Wait for previous local checkpoints.
       let start = Date.now();
 
-      await checkpointWritesRef.current.catch(error => {
-        console.warn(
-          'Previous checkpoint failed:',
-          error,
-        );
-      });
+      await checkpointWritesRef.current.catch(
+        error => {
+          console.warn(
+            'Previous checkpoint failed:',
+            error,
+          );
+        },
+      );
 
       console.log(
         '[US06] Backup wait:',
@@ -654,7 +848,7 @@ function App() {
         'ms',
       );
 
-      // DIAGNOSTIC 2: Save final local copy.
+      // Preserve the final recording locally.
       start = Date.now();
 
       await storePendingTrip(driverId, trip);
@@ -665,17 +859,18 @@ function App() {
         'ms',
       );
 
-      // Stop if the driver account changed during saving.
       if (signedInDriverRef.current !== driverId) {
         throw new Error(
           'Driver session changed during saving.',
         );
       }
 
-      // DIAGNOSTIC 3: Upload to Supabase.
+      // Upload the trip to Supabase.
       start = Date.now();
 
-      console.log('[US06] Supabase upload started');
+      console.log(
+        '[US06] Supabase upload started',
+      );
 
       await saveRecordedTrip(trip);
 
@@ -685,9 +880,12 @@ function App() {
         'ms',
       );
 
-      // Remove backup only after confirmed save.
+      // Remove local backup only after confirmed save.
       try {
-        await clearPendingTrip(driverId, trip.tripId);
+        await clearPendingTrip(
+          driverId,
+          trip.tripId,
+        );
       } catch (error) {
         console.warn(
           'Unable to clear saved trip backup:',
@@ -708,7 +906,10 @@ function App() {
         setSaveStatus('failed');
       }
 
-      console.warn('[US06] Trip save failed:', error);
+      console.warn(
+        '[US06] Trip save failed:',
+        error,
+      );
     } finally {
       console.log(
         '[US06] Total save time:',
@@ -721,7 +922,9 @@ function App() {
   };
 
   // Handle GPS errors and interrupted recordings.
-  const handleGpsError = (error: LocationTrackingError) => {
+  const handleGpsError = (
+    error: LocationTrackingError,
+  ) => {
     setLocationError(error.message);
 
     if (tripService.getStatus() === 'stopped') {
@@ -729,11 +932,12 @@ function App() {
     }
   };
 
-  // Start a new trip.
+  // US05: Start a new driver trip.
   const handleStartTrip = async () => {
     const driverId = session?.user.id;
 
     if (
+      !isDriver ||
       !driverId ||
       restoredUserId !== driverId ||
       isStartingTrip ||
@@ -747,7 +951,6 @@ function App() {
     setLocationDisabled(false);
 
     try {
-      // Check device-wide Location availability.
       const availability =
         await checkLocationAvailability();
 
@@ -756,11 +959,13 @@ function App() {
           'Location Disabled',
           'Turn on Android Location before starting a trip.',
         );
+
         return;
       }
 
       // Never overwrite an unsaved recording.
-      const existingTrip = await loadPendingTrip(driverId);
+      const existingTrip =
+        await loadPendingTrip(driverId);
 
       if (existingTrip) {
         Alert.alert(
@@ -777,21 +982,28 @@ function App() {
         setElapsedMilliseconds(
           Math.max(
             0,
-            existingTrip.endedAt - existingTrip.startedAt,
+            existingTrip.endedAt -
+              existingTrip.startedAt,
           ),
         );
 
         setTripStatus('stopped');
         setSaveStatus('failed');
+
         return;
       }
 
-      // Assign a stable UUID when recording starts.
+      if (signedInDriverRef.current !== driverId) {
+        return;
+      }
+
       activeTripIdRef.current = uuidv4();
       activeTripDriverRef.current = driverId;
 
       try {
-        await tripService.startTrip(handleGpsError);
+        await tripService.startTrip(
+          handleGpsError,
+        );
       } catch (error) {
         activeTripIdRef.current = null;
         activeTripDriverRef.current = null;
@@ -802,7 +1014,7 @@ function App() {
         return;
       }
 
-      // Create initial local backup.
+      // Create the initial local backup.
       try {
         await saveRecordingCheckpoint(driverId);
       } catch {
@@ -825,12 +1037,17 @@ function App() {
       }
 
       setCompletedRecordingStatus('stopped');
+
       setElapsedMilliseconds(
         tripService.getElapsedTime(),
       );
+
       setTripStatus('recording');
     } catch (error) {
-      console.warn('Unable to start trip:', error);
+      console.warn(
+        'Unable to start trip:',
+        error,
+      );
 
       Alert.alert(
         'Unable to Start Trip',
@@ -850,10 +1067,11 @@ function App() {
     }
 
     tripService.stopTrip();
+
     finishAndSaveTrip('stopped');
   };
 
-  // Retry using original trip UUID and recording status.
+  // Retry using the original trip UUID.
   const handleRetrySave = async () => {
     if (saveStatus !== 'failed' || !pendingTrip) {
       return;
@@ -861,25 +1079,39 @@ function App() {
 
     const driverId = session?.user.id;
 
-    if (!driverId || restoredUserId !== driverId) {
+    if (
+      !isDriver ||
+      !driverId ||
+      restoredUserId !== driverId
+    ) {
       return;
     }
 
     setSaveStatus('saving');
 
     const retryStart = Date.now();
+
     console.log('[US06] Retry started');
 
     try {
       let start = Date.now();
 
-      await storePendingTrip(driverId, pendingTrip);
+      await storePendingTrip(
+        driverId,
+        pendingTrip,
+      );
 
       console.log(
         '[US06] Retry local storage:',
         Date.now() - start,
         'ms',
       );
+
+      if (signedInDriverRef.current !== driverId) {
+        throw new Error(
+          'Driver session changed during saving.',
+        );
+      }
 
       start = Date.now();
 
@@ -913,7 +1145,10 @@ function App() {
         setSaveStatus('failed');
       }
 
-      console.warn('[US06] Trip retry failed:', error);
+      console.warn(
+        '[US06] Trip retry failed:',
+        error,
+      );
     } finally {
       console.log(
         '[US06] Total retry time:',
@@ -931,11 +1166,104 @@ function App() {
         style={styles.container}
         edges={['top']}
       >
-        {!ready ||
-        (session && restoredUserId !== session.user.id) ? (
-          <ActivityIndicator size="large" />
+        {!ready ? (
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator
+              size="large"
+              color="#14233D"
+            />
+          </View>
         ) : session ? (
-          reviewTripId ? (
+          !visibleProfile ? (
+            <View
+              style={styles.loadingContainer}
+              testID="profile-loading"
+            >
+              <ActivityIndicator
+                size="large"
+                color="#14233D"
+              />
+
+              <Text style={styles.loadingText}>
+                Loading your profile...
+              </Text>
+            </View>
+          ) : visibleProfile.error ? (
+            <View
+              style={styles.loadingContainer}
+              testID="profile-error"
+            >
+              <Text style={styles.errorTitle}>
+                Unable to Load Profile
+              </Text>
+
+              <Text style={styles.errorText}>
+                {visibleProfile.error}
+              </Text>
+
+              <Pressable
+                style={styles.reviewButton}
+                accessibilityRole="button"
+                testID="retry-profile"
+                onPress={() => {
+                  setSelectedCustomer(null);
+                  setProfileAttempt(
+                    value => value + 1,
+                  );
+                }}
+              >
+                <Text style={styles.reviewButtonText}>
+                  Try Again
+                </Text>
+              </Pressable>
+
+              <LogoutButton supabase={supabase} />
+            </View>
+          ) : isAdministrator ? (
+            selectedCustomerId ? (
+              <InsurerCustomerDetailsScreen
+                key={`${session.user.id}-${selectedCustomerId}`}
+                driverId={selectedCustomerId}
+                onBack={() =>
+                  setSelectedCustomer(null)
+                }
+              />
+            ) : (
+              <>
+                <ConsentingCustomersScreen
+                  key={session.user.id}
+                  onSelectCustomer={driverId => {
+                    setSelectedCustomer({
+                      administratorId:
+                        session.user.id,
+                      driverId,
+                    });
+                  }}
+                />
+
+                <LogoutButton supabase={supabase} />
+              </>
+            )
+          ) : !isDriver ? (
+            <View style={styles.loadingContainer}>
+              <Text style={styles.errorTitle}>
+                Unsupported User Role
+              </Text>
+
+              <LogoutButton supabase={supabase} />
+            </View>
+          ) : restoredUserId !== session.user.id ? (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator
+                size="large"
+                color="#14233D"
+              />
+
+              <Text style={styles.loadingText}>
+                Restoring your trips...
+              </Text>
+            </View>
+          ) : reviewTripId ? (
             <TripEventsScreen
               tripId={reviewTripId}
               onClose={() => {
@@ -946,8 +1274,14 @@ function App() {
                   saveStatus === 'saved'
                 ) {
                   resetTripInterface();
-                  setRestoredUserId(session.user.id);
-                  setHistoryRetryKey(value => value + 1);
+
+                  setRestoredUserId(
+                    session.user.id,
+                  );
+
+                  setHistoryRetryKey(
+                    value => value + 1,
+                  );
                 } else {
                   setSelectedTrip(null);
                   setSampleResult(null);
@@ -957,12 +1291,16 @@ function App() {
           ) : tripStatus !== 'idle' ? (
             <>
               <ActiveTripScreen
-                elapsedMilliseconds={elapsedMilliseconds}
+                elapsedMilliseconds={
+                  elapsedMilliseconds
+                }
                 status={tripStatus}
                 onStopTrip={handleStopTrip}
                 onRetrySave={handleRetrySave}
                 saveStatus={saveStatus}
-                recordingStatus={completedRecordingStatus}
+                recordingStatus={
+                  completedRecordingStatus
+                }
                 errorMessage={
                   locationDisabled
                     ? LOCATION_DISABLED_MESSAGE
@@ -981,7 +1319,9 @@ function App() {
                       setReviewTripId(savedTripId)
                     }
                   >
-                    <Text style={styles.reviewButtonText}>
+                    <Text
+                      style={styles.reviewButtonText}
+                    >
                       Review Driving Events
                     </Text>
                   </Pressable>
@@ -995,7 +1335,10 @@ function App() {
                     testID="return-to-dashboard"
                     onPress={() => {
                       resetTripInterface();
-                      setRestoredUserId(session.user.id);
+
+                      setRestoredUserId(
+                        session.user.id,
+                      );
                     }}
                   >
                     <Text style={styles.switchText}>
@@ -1008,7 +1351,9 @@ function App() {
             <>
               <TripDetailsScreen
                 trip={selectedTrip}
-                samples={visibleSamples?.samples ?? []}
+                samples={
+                  visibleSamples?.samples ?? []
+                }
                 isLoadingSamples={
                   visibleSamples?.loading ?? true
                 }
@@ -1016,7 +1361,9 @@ function App() {
                   visibleSamples?.error ?? null
                 }
                 onRetrySamples={() =>
-                  setSampleAttempt(value => value + 1)
+                  setSampleAttempt(
+                    value => value + 1,
+                  )
                 }
                 onBack={() => {
                   setSampleResult(null);
@@ -1055,7 +1402,8 @@ function App() {
                 }
                 isLoadingTrips={
                   !history ||
-                  history.driverId !== session.user.id ||
+                  history.driverId !==
+                    session.user.id ||
                   history.loading
                 }
                 tripHistoryError={
@@ -1065,7 +1413,9 @@ function App() {
                 }
                 onSelectTrip={setSelectedTrip}
                 onRetryTrips={() =>
-                  setHistoryRetryKey(value => value + 1)
+                  setHistoryRetryKey(
+                    value => value + 1,
+                  )
                 }
                 onSharingSettings={() =>
                   setShowSharingSettings(true)
@@ -1111,6 +1461,36 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F5F0E8',
+  },
+
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+
+  loadingText: {
+    color: '#7A6555',
+    fontSize: 15,
+    marginTop: 16,
+    textAlign: 'center',
+  },
+
+  errorTitle: {
+    color: '#14233D',
+    fontSize: 22,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+
+  errorText: {
+    color: '#B3261E',
+    fontSize: 15,
+    textAlign: 'center',
+    lineHeight: 22,
+    marginBottom: 16,
   },
 
   reviewButton: {
