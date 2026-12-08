@@ -5,7 +5,8 @@
  * User Story: US07 / AB#45
  */
 
-import React from 'react';
+import React, { useState } from 'react';
+
 import {
   StyleSheet,
   Text,
@@ -20,11 +21,23 @@ type TripRouteProps = {
   samples: LocationSample[];
 };
 
-const MAP_WIDTH = 250;
-const MAP_HEIGHT = 200;
+const MAP_HEIGHT = 160;
 const PADDING = 20;
 
-function TripRoute({ samples }: TripRouteProps) {
+const COLORS = {
+  navy: '#14233D',
+  orange: '#FF6B20',
+  background: '#E9EDF1',
+  gray: '#667085',
+  white: '#FFFFFF',
+};
+
+function TripRoute({
+  samples,
+}: TripRouteProps) {
+  const [mapWidth, setMapWidth] =
+    useState(250);
+
   const validSamples = samples
     .filter(
       sample =>
@@ -34,13 +47,22 @@ function TripRoute({ samples }: TripRouteProps) {
         Math.abs(sample.latitude) <= 90 &&
         Math.abs(sample.longitude) <= 180,
     )
-    .sort((a, b) => a.timestamp - b.timestamp);
+    .sort(
+      (first, second) =>
+        first.timestamp - second.timestamp,
+    );
 
   if (validSamples.length < 2) {
     return (
-      <Text style={styles.emptyText}>
-        Not enough GPS data to display a route.
-      </Text>
+      <View style={styles.emptyContainer}>
+        <Text style={styles.emptyTitle}>
+          Route unavailable
+        </Text>
+
+        <Text style={styles.emptyText}>
+          Not enough GPS data to display a route.
+        </Text>
+      </View>
     );
   }
 
@@ -54,6 +76,7 @@ function TripRoute({ samples }: TripRouteProps) {
 
   const minLatitude = Math.min(...latitudes);
   const maxLatitude = Math.max(...latitudes);
+
   const minLongitude = Math.min(...longitudes);
   const maxLongitude = Math.max(...longitudes);
 
@@ -75,17 +98,31 @@ function TripRoute({ samples }: TripRouteProps) {
     longitudeRange * longitudeCorrection;
 
   const scale = Math.min(
-    (MAP_WIDTH - PADDING * 2) /
-      Math.max(correctedLongitudeRange, 0.000001),
+    Math.max(
+      mapWidth - PADDING * 2,
+      1,
+    ) /
+      Math.max(
+        correctedLongitudeRange,
+        0.000001,
+      ),
+
     (MAP_HEIGHT - PADDING * 2) /
-      Math.max(latitudeRange, 0.000001),
+      Math.max(
+        latitudeRange,
+        0.000001,
+      ),
   );
 
   const offsetX =
-    (MAP_WIDTH - correctedLongitudeRange * scale) / 2;
+    (mapWidth -
+      correctedLongitudeRange * scale) /
+    2;
 
   const offsetY =
-    (MAP_HEIGHT - latitudeRange * scale) / 2;
+    (MAP_HEIGHT -
+      latitudeRange * scale) /
+    2;
 
   const points = validSamples.map(sample => ({
     x:
@@ -96,48 +133,79 @@ function TripRoute({ samples }: TripRouteProps) {
 
     y:
       offsetY +
-      (maxLatitude - sample.latitude) * scale,
+      (maxLatitude - sample.latitude) *
+        scale,
   }));
 
   const firstPoint = points[0];
-  const lastPoint = points[points.length - 1];
+
+  const lastPoint =
+    points[points.length - 1];
 
   return (
     <View testID="trip-route">
-      <View style={styles.map}>
-        {points.slice(1).map((point, index) => {
-          const previous = points[index];
+      <View
+        style={styles.map}
+        onLayout={event => {
+          const width =
+            event.nativeEvent.layout.width;
 
-          const dx = point.x - previous.x;
-          const dy = point.y - previous.y;
+          if (
+            width > 0 &&
+            Math.abs(width - mapWidth) > 1
+          ) {
+            setMapWidth(width);
+          }
+        }}
+      >
+        {points.slice(1).map(
+          (point, index) => {
+            const previous = points[index];
 
-          const length = Math.sqrt(
-            dx * dx + dy * dy,
-          );
+            const dx =
+              point.x - previous.x;
 
-          const angle =
-            Math.atan2(dy, dx) * (180 / Math.PI);
+            const dy =
+              point.y - previous.y;
 
-          return (
-            <View
-              key={`segment-${index}`}
-              style={[
-                styles.routeLine,
-                {
-                  width: length,
-                  left:
-                    (previous.x + point.x) / 2 -
-                    length / 2,
-                  top:
-                    (previous.y + point.y) / 2 - 1.5,
-                  transform: [
-                    { rotate: `${angle}deg` },
-                  ],
-                },
-              ]}
-            />
-          );
-        })}
+            const length = Math.sqrt(
+              dx * dx + dy * dy,
+            );
+
+            const angle =
+              Math.atan2(dy, dx) *
+              (180 / Math.PI);
+
+            return (
+              <View
+                key={`segment-${index}`}
+                style={[
+                  styles.routeLine,
+                  {
+                    width: length,
+                    left:
+                      (previous.x +
+                        point.x) /
+                        2 -
+                      length / 2,
+
+                    top:
+                      (previous.y +
+                        point.y) /
+                        2 -
+                      1.5,
+
+                    transform: [
+                      {
+                        rotate: `${angle}deg`,
+                      },
+                    ],
+                  },
+                ]}
+              />
+            );
+          },
+        )}
 
         <View
           style={[
@@ -163,17 +231,27 @@ function TripRoute({ samples }: TripRouteProps) {
       <View style={styles.legend}>
         <View style={styles.legendItem}>
           <View style={styles.startDot} />
-          <Text style={styles.legendText}>Start</Text>
+
+          <Text style={styles.legendText}>
+            Start
+          </Text>
         </View>
 
         <View style={styles.legendItem}>
           <View style={styles.endDot} />
-          <Text style={styles.legendText}>End</Text>
+
+          <Text style={styles.legendText}>
+            End
+          </Text>
         </View>
       </View>
 
       <Text style={styles.sampleText}>
         {validSamples.length} GPS points recorded
+      </Text>
+
+      <Text style={styles.caption}>
+        Recorded GPS route · No street basemap
       </Text>
     </View>
   );
@@ -181,75 +259,109 @@ function TripRoute({ samples }: TripRouteProps) {
 
 const styles = StyleSheet.create({
   map: {
-    width: MAP_WIDTH,
+    width: '100%',
     height: MAP_HEIGHT,
-    backgroundColor: '#F5F0E8',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#E3D9CC',
-    alignSelf: 'center',
+    backgroundColor: COLORS.background,
+    borderRadius: 14,
     position: 'relative',
     overflow: 'hidden',
-    marginVertical: 12,
   },
+
   routeLine: {
     position: 'absolute',
     height: 3,
-    backgroundColor: '#FF6B20',
+    backgroundColor: COLORS.orange,
     borderRadius: 2,
   },
+
   startMarker: {
     position: 'absolute',
     width: 12,
     height: 12,
     borderRadius: 6,
-    backgroundColor: '#16A34A',
+    backgroundColor: COLORS.navy,
+    borderWidth: 1,
+    borderColor: COLORS.white,
   },
+
   endMarker: {
     position: 'absolute',
     width: 12,
     height: 12,
     borderRadius: 6,
-    backgroundColor: '#DC2626',
+    backgroundColor: COLORS.orange,
+    borderWidth: 1,
+    borderColor: COLORS.white,
   },
+
   legend: {
     flexDirection: 'row',
     justifyContent: 'center',
-    marginTop: 8,
-    gap: 24,
+    alignItems: 'center',
+    marginTop: 12,
+    gap: 20,
   },
+
   legendItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
+
   startDot: {
-    width: 10,
-    height: 10,
+    width: 9,
+    height: 9,
     borderRadius: 5,
-    backgroundColor: '#16A34A',
+    backgroundColor: COLORS.navy,
   },
+
   endDot: {
-    width: 10,
-    height: 10,
+    width: 9,
+    height: 9,
     borderRadius: 5,
-    backgroundColor: '#DC2626',
+    backgroundColor: COLORS.orange,
   },
+
   legendText: {
-    fontSize: 13,
-    color: '#7A6555',
+    fontSize: 12,
+    color: COLORS.gray,
   },
+
   sampleText: {
-    fontSize: 13,
-    color: '#7A6555',
+    fontSize: 12,
+    color: COLORS.gray,
     textAlign: 'center',
-    marginTop: 12,
+    marginTop: 8,
   },
-  emptyText: {
-    fontSize: 14,
-    color: '#7A6555',
+
+  caption: {
+    fontSize: 10,
+    color: COLORS.gray,
     textAlign: 'center',
-    paddingVertical: 16,
+    marginTop: 4,
+  },
+
+  emptyContainer: {
+    minHeight: 100,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+    backgroundColor: COLORS.background,
+    borderRadius: 12,
+  },
+
+  emptyTitle: {
+    color: COLORS.navy,
+    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+
+  emptyText: {
+    color: COLORS.gray,
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: 'center',
   },
 });
 

@@ -35,7 +35,6 @@ import {
 } from '../services/SpeedLimitLookupService';
 
 import TripRoute from '../components/TripRoute';
-import TripScoreBreakdown from '../components/TripScoreBreakdown';
 
 type Props = {
   onBack: () => void;
@@ -54,20 +53,46 @@ const COLORS = {
   background: '#F5F7FA',
   gray: '#667085',
   border: '#E4E7EC',
-  green: '#15803D',
+  green: '#408565',
+  greenLight: '#E7F3EC',
   warningBackground: '#FFF4D6',
-  warningText: '#7A5B00',
-  red: '#B3261E',
+  warningText: '#92651C',
+  red: '#B42318',
+  lightText: '#D0D5DD',
+  darkBorder: '#45536A',
+  lightGreen: '#77D4A5',
+  lightOrange: '#FFB36B',
+  lightRed: '#FCA5A5',
 };
 
-function formatDuration(milliseconds: number): string {
-  const seconds = Math.floor(milliseconds / 1000);
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const remainingSeconds = seconds % 60;
+const RING_SIZE = 112;
+const RING_RADIUS = 48;
+const RING_SEGMENTS = 120;
+
+function formatDuration(
+  milliseconds: number,
+): string {
+  const seconds = Math.floor(
+    milliseconds / 1000,
+  );
+
+  const hours = Math.floor(
+    seconds / 3600,
+  );
+
+  const minutes = Math.floor(
+    (seconds % 3600) / 60,
+  );
+
+  const remainingSeconds =
+    seconds % 60;
 
   if (hours > 0) {
     return `${hours}h ${minutes}m ${remainingSeconds}s`;
+  }
+
+  if (seconds < 60) {
+    return `${seconds}s`;
   }
 
   return `${minutes}m ${String(
@@ -75,30 +100,268 @@ function formatDuration(milliseconds: number): string {
   ).padStart(2, '0')}s`;
 }
 
-function formatSpeed(value: number | null): string {
-  return value !== null && Number.isFinite(value)
+function formatSpeed(
+  value: number | null,
+): string {
+  return value !== null &&
+    Number.isFinite(value)
     ? `${value.toFixed(1)} km/h`
-    : 'Unavailable';
+    : '—';
+}
+
+function formatSpeedValue(
+  value: number | null,
+): string {
+  return value !== null &&
+    Number.isFinite(value)
+    ? value.toFixed(1)
+    : '—';
+}
+
+function formatDate(
+  timestamp: number,
+): string {
+  return new Date(
+    timestamp,
+  ).toLocaleDateString(
+    'en-GB',
+    {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    },
+  );
+}
+
+function formatTime(
+  timestamp: number,
+  includeSeconds = false,
+): string {
+  return new Date(
+    timestamp,
+  ).toLocaleTimeString(
+    'en-GB',
+    {
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(includeSeconds
+        ? {
+            second: '2-digit' as const,
+          }
+        : {}),
+    },
+  );
+}
+
+function formatDeduction(
+  value: number,
+): string {
+  return value === 0
+    ? '0'
+    : `−${value}`;
+}
+
+function getRingColor(
+  score: number,
+): string {
+  if (score >= 80) {
+    return COLORS.lightGreen;
+  }
+
+  if (score >= 60) {
+    return COLORS.orange;
+  }
+
+  return COLORS.lightRed;
 }
 
 type DetailRowProps = {
   label: string;
   value: string;
+  dark?: boolean;
+  highlighted?: boolean;
 };
 
 function DetailRow({
   label,
   value,
+  dark = false,
+  highlighted = false,
 }: DetailRowProps) {
   return (
     <View style={styles.detailRow}>
-      <Text style={styles.detailLabel}>
+      <Text
+        style={[
+          styles.detailLabel,
+          dark && styles.darkLabel,
+        ]}
+      >
         {label}
       </Text>
 
-      <Text style={styles.detailValue}>
+      <Text
+        style={[
+          styles.detailValue,
+          dark && styles.darkValue,
+          highlighted &&
+            styles.highlightedValue,
+        ]}
+      >
         {value}
       </Text>
+    </View>
+  );
+}
+
+type MetricTileProps = {
+  label: string;
+  value: string;
+  testID?: string;
+};
+
+function MetricTile({
+  label,
+  value,
+  testID,
+}: MetricTileProps) {
+  return (
+    <View style={styles.metric}>
+      <Text
+        style={styles.metricValue}
+        testID={testID}
+      >
+        {value}
+      </Text>
+
+      <Text style={styles.metricLabel}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+type EventTileProps = {
+  label: string;
+  value: number | string;
+  status?: string;
+  testID?: string;
+};
+
+function EventTile({
+  label,
+  value,
+  status,
+  testID,
+}: EventTileProps) {
+  return (
+    <View style={styles.eventItem}>
+      <Text
+        style={[
+          styles.eventNumber,
+          typeof value === 'number' &&
+            value > 0 &&
+            styles.eventNumberDetected,
+        ]}
+        testID={testID}
+      >
+        {value}
+      </Text>
+
+      <Text style={styles.eventLabel}>
+        {label}
+      </Text>
+
+      {status && (
+        <Text style={styles.partialLabel}>
+          {status}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function ScoreRing({
+  score,
+  provisional = false,
+}: {
+  score: number | null;
+  provisional?: boolean;
+}) {
+  const activeSegments =
+    score === null
+      ? 0
+      : Math.round(
+          (score / 100) *
+            RING_SEGMENTS,
+        );
+
+  const activeColor =
+    score === null
+      ? COLORS.darkBorder
+      : getRingColor(score);
+
+  return (
+    <View
+      style={styles.ringContainer}
+      accessible
+      accessibilityLabel={
+        score === null
+          ? 'Driving score unavailable'
+          : `Driving score ${score} out of 100`
+      }
+    >
+      {Array.from(
+        { length: RING_SEGMENTS },
+        (_, index) => {
+          const angle =
+            (index / RING_SEGMENTS) *
+              Math.PI *
+              2 -
+            Math.PI / 2;
+
+          const x =
+            RING_SIZE / 2 +
+            RING_RADIUS *
+              Math.cos(angle);
+
+          const y =
+            RING_SIZE / 2 +
+            RING_RADIUS *
+              Math.sin(angle);
+
+          return (
+            <View
+              key={index}
+              style={[
+                styles.ringSegment,
+                {
+                  left: x - 4,
+                  top: y - 4,
+                  backgroundColor:
+                    index < activeSegments
+                      ? activeColor
+                      : COLORS.darkBorder,
+                },
+              ]}
+            />
+          );
+        },
+      )}
+
+      <View style={styles.ringCenter}>
+        <Text
+          style={styles.ringScore}
+          testID={provisional ? 'simulation-provisional-score' : undefined}
+        >
+          {score === null
+            ? '—'
+            : score}
+        </Text>
+
+        <Text style={styles.ringMaximum}>
+          / 100
+        </Text>
+      </View>
     </View>
   );
 }
@@ -107,7 +370,9 @@ export default function TestTripSimulationScreen({
   onBack,
 }: Props) {
   const [speedLimits, setSpeedLimits] =
-    useState<SpeedLimitMatches>(new Map());
+    useState<SpeedLimitMatches>(
+      new Map(),
+    );
 
   const [lookupStatus, setLookupStatus] =
     useState<LookupStatus>('idle');
@@ -115,8 +380,18 @@ export default function TestTripSimulationScreen({
   const [lookupError, setLookupError] =
     useState<string | null>(null);
 
+  const [showEpisodes, setShowEpisodes] =
+    useState(false);
+
+  const [
+    showMeasurements,
+    setShowMeasurements,
+  ] = useState(false);
+
   const mounted = useRef(true);
-  const lookupInProgress = useRef(false);
+
+  const lookupInProgress =
+    useRef(false);
 
   useEffect(() => {
     mounted.current = true;
@@ -162,12 +437,15 @@ export default function TestTripSimulationScreen({
     setLookupError(null);
 
     try {
-      const matches = await lookupSpeedLimits(
-        simulation.result.samples,
-        {
-          allowUnknownAccuracy: true,
-        },
-      );
+      // External lookup is initiated only
+      // by the user's explicit action.
+      const matches =
+        await lookupSpeedLimits(
+          simulation.result.samples,
+          {
+            allowUnknownAccuracy: true,
+          },
+        );
 
       if (!mounted.current) {
         return;
@@ -175,9 +453,11 @@ export default function TestTripSimulationScreen({
 
       setSpeedLimits(matches);
 
-      const matchedCount = [...matches.values()]
-        .filter(limit => limit !== null)
-        .length;
+      const matchedCount = [
+        ...matches.values(),
+      ].filter(
+        limit => limit !== null,
+      ).length;
 
       if (matchedCount === 0) {
         setLookupStatus('failed');
@@ -205,29 +485,48 @@ export default function TestTripSimulationScreen({
 
   const backButton = (
     <Pressable
-      style={styles.backButton}
+      style={({ pressed }) => [
+        styles.backButton,
+        pressed && styles.pressed,
+      ]}
       accessibilityRole="button"
       testID="simulation-back-button"
       onPress={onBack}
     >
+      <View style={styles.backChevron} />
+
       <Text style={styles.backButtonText}>
-        Return to Dashboard
+        Back to Dashboard
       </Text>
     </Pressable>
   );
 
   if (!simulation.success) {
     return (
-      <View style={styles.errorContainer}>
-        <Text style={styles.errorTitle}>
-          Test Trip Failed
-        </Text>
+      <View style={styles.screen}>
+        <View style={styles.header}>
+          {backButton}
 
-        <Text style={styles.errorText}>
-          {simulation.error}
-        </Text>
+          <Text style={styles.eyebrow}>
+            SIMULATION MODE
+          </Text>
 
-        {backButton}
+          <Text style={styles.title}>
+            Test Trip Results
+          </Text>
+        </View>
+
+        <View style={styles.content}>
+          <View style={styles.card}>
+            <Text style={styles.errorTitle}>
+              Test Trip Failed
+            </Text>
+
+            <Text style={styles.errorText}>
+              {simulation.error}
+            </Text>
+          </View>
+        </View>
       </View>
     );
   }
@@ -237,15 +536,24 @@ export default function TestTripSimulationScreen({
     samples,
     statistics,
     events,
+
     speedingCount,
     brakingCount,
     accelerationCount,
+
+    speedingEpisodes,
+    speedingEpisodeCount,
+    longestSpeedingEpisodeSeconds,
+    maximumSpeedingExcessKmh,
+    totalObservedSpeedingDurationSeconds,
+
     matchedSamples,
     unmatchedSamples,
     speedingComplete,
     accelerationComplete,
     coveragePercent,
-    knownSpeedingDeduction,
+
+    speedingCapReached,
     score,
     provisionalScore,
   } = simulation.result;
@@ -264,22 +572,29 @@ export default function TestTripSimulationScreen({
       ? provisionalScore
       : null;
 
-  const summaryMessage =
+  const displayedScore =
     score.status === 'scored'
-      ? `Calculated driving score: ${score.totalScore} out of 100.`
-      : displayedProvisionalScore !== null
-        ? `Provisional driving score: ${displayedProvisionalScore.totalScore} out of 100. The maximum speeding deduction has already been reached.`
-        : 'A complete numerical driving score is currently unavailable.';
+      ? score
+      : displayedProvisionalScore;
+
+  const isProvisional =
+    score.status !== 'scored' &&
+    displayedProvisionalScore !== null;
+
+  const numericalScore =
+    displayedScore?.totalScore ?? null;
+
 
   return (
-    <ScrollView
+    <View
       style={styles.screen}
-      contentContainerStyle={styles.content}
       testID="test-trip-simulation-screen"
     >
-      {/* Header */}
+      {/* Fixed header */}
 
       <View style={styles.header}>
+        {backButton}
+
         <Text style={styles.eyebrow}>
           SIMULATION MODE
         </Text>
@@ -289,544 +604,714 @@ export default function TestTripSimulationScreen({
         </Text>
 
         <Text style={styles.subtitle}>
-          Professor-provided GPS test data
+          {formatDate(trip.startedAt)}
+          {' · '}
+          {formatTime(trip.startedAt)}
+          {' – '}
+          {formatTime(trip.endedAt)}
         </Text>
       </View>
 
-      {/* Simulation notice */}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={
+          styles.content
+        }
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Driving score */}
 
-      <View style={styles.notice}>
-        <Text style={styles.noticeTitle}>
-          Safe Simulation
-        </Text>
+        <View style={styles.scoreCard}>
+          <Text style={styles.scoreCardTitle}>
+            Driving score
+          </Text>
 
-        <Text style={styles.noticeText}>
-          No live GPS tracking is started. Test
-          measurements are not saved to Supabase.
-          Road speed limit analysis sends route
-          coordinates to an external mapping service
-          only when requested.
-        </Text>
-      </View>
+          <View style={styles.scoreOverview}>
+            <ScoreRing
+              score={numericalScore}
+              provisional={isProvisional}
+            />
 
-      {/* Trip overview */}
+            <View style={styles.scoreDescription}>
+              <View
+                style={[
+                  styles.scoreBadge,
+                  isProvisional &&
+                    styles.provisionalBadge,
+                  score.status === 'scored' &&
+                    styles.completeBadge,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.scoreBadgeText,
+                    isProvisional &&
+                      styles.provisionalBadgeText,
+                    score.status === 'scored' &&
+                      styles.completeBadgeText,
+                  ]}
+                >
+                  {isProvisional
+                    ? 'Provisional'
+                    : score.status === 'scored'
+                      ? 'Analyzed'
+                      : 'Insufficient data'}
+                </Text>
+              </View>
 
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>
-          Trip Summary
-        </Text>
+              <Text
+                style={styles.scoreStatus}
+                testID="simulation-score-summary"
+              >
+                {isProvisional &&
+                speedingCapReached
+                  ? 'Maximum speeding deduction reached'
+                  : score.status === 'scored'
+                    ? 'Trip analysis complete'
+                    : 'Score unavailable'}
+              </Text>
 
-        <View style={styles.metricsRow}>
-          <View style={styles.metric}>
-            <Text
-              style={styles.metricValue}
-              testID="simulation-distance"
-            >
-              {statistics.distanceKm.toFixed(2)}
-            </Text>
-
-            <Text style={styles.metricLabel}>
-              Distance (km)
-            </Text>
+              <Text style={styles.scoreMessage}>
+                {coveragePercent.toFixed(1)}%
+                {' speed limit coverage'}
+              </Text>
+            </View>
           </View>
 
-          <View style={styles.metric}>
-            <Text
-              style={styles.metricValue}
-              testID="simulation-duration"
-            >
-              {formatDuration(
-                trip.endedAt - trip.startedAt,
+          {displayedScore && (
+            <>
+              <View style={styles.darkDivider} />
+
+              <DetailRow
+                label="Starting score"
+                value={String(displayedScore.startingScore)}
+                dark
+              />
+
+              {displayedScore.categories.map(category => (
+                <DetailRow
+                  key={category.category}
+                  label={category.label}
+                  value={formatDeduction(category.deduction)}
+                  dark
+                  highlighted={category.deduction > 0}
+                />
+              ))}
+            </>
+          )}
+        </View>
+
+        {/* Trip overview */}
+
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>
+            Trip overview
+          </Text>
+
+          <View style={styles.metricsRow}>
+            <MetricTile
+              label="Distance (km)"
+              value={statistics.distanceKm.toFixed(
+                2,
               )}
-            </Text>
+              testID="simulation-distance"
+            />
 
-            <Text style={styles.metricLabel}>
-              Duration
-            </Text>
+            <MetricTile
+              label="Duration"
+              value={formatDuration(
+                trip.endedAt -
+                  trip.startedAt,
+              )}
+              testID="simulation-duration"
+            />
           </View>
-        </View>
 
-        <DetailRow
-          label="Trip Date"
-          value={new Date(
-            trip.startedAt,
-          ).toLocaleDateString()}
-        />
+          <View style={styles.metricsRow}>
+            <MetricTile
+              label="Avg. speed (km/h)"
+              value={formatSpeedValue(
+                statistics.averageSpeedKmh,
+              )}
+            />
 
-        <DetailRow
-          label="Start Time"
-          value={new Date(
-            trip.startedAt,
-          ).toLocaleTimeString()}
-        />
+            <MetricTile
+              label="Max. speed (km/h)"
+              value={formatSpeedValue(
+                statistics.maximumSpeedKmh,
+              )}
+            />
+          </View>
 
-        <DetailRow
-          label="End Time"
-          value={new Date(
-            trip.endedAt,
-          ).toLocaleTimeString()}
-        />
+          <View style={styles.divider} />
 
-        <DetailRow
-          label="Average Recorded Speed"
-          value={formatSpeed(
-            statistics.averageSpeedKmh,
-          )}
-        />
+          <DetailRow
+            label="Average travel speed"
+            value={formatSpeed(
+              averageTravelSpeed,
+            )}
+          />
 
-        <DetailRow
-          label="Average Travel Speed"
-          value={formatSpeed(
-            averageTravelSpeed,
-          )}
-        />
+          <DetailRow
+            label="Start time"
+            value={formatTime(
+              trip.startedAt,
+              true,
+            )}
+          />
 
-        <DetailRow
-          label="Maximum Recorded Speed"
-          value={formatSpeed(
-            statistics.maximumSpeedKmh,
-          )}
-        />
-      </View>
-
-      {/* Recorded route */}
-
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>
-          Recorded Route
-        </Text>
-
-        <TripRoute samples={samples} />
-
-        <Text style={styles.muted}>
-          Route reconstructed from the GPS
-          coordinates contained in the CSV file.
-        </Text>
-      </View>
-
-      {/* Data quality */}
-
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>
-          GPS Data Quality
-        </Text>
-
-        <DetailRow
-          label="Original GPS Readings"
-          value={String(trip.originalRows)}
-        />
-
-        <DetailRow
-          label="Valid Unique Readings"
-          value={String(samples.length)}
-        />
-
-        <DetailRow
-          label="Duplicate Timestamps"
-          value={String(
-            trip.duplicateTimestamps,
-          )}
-        />
-
-        <DetailRow
-          label="GPS Accuracy"
-          value="Not provided"
-        />
-
-        <DetailRow
-          label="Acceleration Analysis"
-          value={
-            accelerationComplete
-              ? 'Complete'
-              : 'Insufficient data'
-          }
-        />
-
-        <Text style={styles.muted}>
-          Duplicate timestamps are consolidated
-          before calculating acceleration and
-          driving events.
-        </Text>
-      </View>
-
-      {/* Road speed limits */}
-
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>
-          Road Speed Limit Analysis
-        </Text>
-
-        <Text style={styles.muted}>
-          Road speed limits are estimated using
-          OpenStreetMap data through the Valhalla
-          mapping service.
-        </Text>
-
-        <View style={styles.coverageHeader}>
-          <Text style={styles.detailLabel}>
-            Speed Limit Coverage
-          </Text>
-
-          <Text
-            style={styles.coverageValue}
-            testID="simulation-coverage"
-          >
-            {coveragePercent.toFixed(1)}%
-          </Text>
-        </View>
-
-        <View style={styles.progressTrack}>
-          <View
-            style={[
-              styles.progressFill,
-              {
-                width: `${coveragePercent}%`,
-              },
-            ]}
+          <DetailRow
+            label="End time"
+            value={formatTime(
+              trip.endedAt,
+              true,
+            )}
           />
         </View>
 
-        <DetailRow
-          label="Matched Readings"
-          value={String(matchedSamples)}
-        />
+        {/* Recorded route */}
 
-        <DetailRow
-          label="Unmatched Readings"
-          value={String(unmatchedSamples)}
-        />
-
-        <DetailRow
-          label="Lookup Status"
-          value={
-            lookupStatus === 'idle'
-              ? 'Not started'
-              : lookupStatus === 'loading'
-                ? 'Analyzing'
-                : lookupStatus === 'completed'
-                  ? 'Completed'
-                  : 'Unavailable'
-          }
-        />
-
-        <Pressable
-          style={[
-            styles.primaryButton,
-            lookupLoading &&
-              styles.disabledButton,
-          ]}
-          accessibilityRole="button"
-          testID="analyze-speed-limits"
-          disabled={lookupLoading}
-          onPress={analyzeRoadSpeedLimits}
-        >
-          {lookupLoading ? (
-            <View style={styles.loadingRow}>
-              <ActivityIndicator
-                size="small"
-                color={COLORS.white}
-              />
-
-              <Text style={styles.primaryButtonText}>
-                Analyzing Road Speed Limits...
-              </Text>
-            </View>
-          ) : (
-            <Text style={styles.primaryButtonText}>
-              {lookupStatus === 'idle'
-                ? 'Analyze Road Speed Limits'
-                : 'Retry Road Speed Limit Analysis'}
-            </Text>
-          )}
-        </Pressable>
-
-        {lookupError && (
-          <Text
-            style={styles.errorText}
-            testID="simulation-lookup-error"
-          >
-            {lookupError}
-          </Text>
-        )}
-
-        <Text style={styles.disclaimer}>
-          GPS accuracy was not supplied in the CSV.
-          Map matches are estimates, and current
-          road speed limits may differ from those
-          in effect when the trip was recorded.
-        </Text>
-      </View>
-
-      {/* Detected events */}
-
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>
-          Driving Events
-        </Text>
-
-        <View style={styles.eventRow}>
-          <View style={styles.eventItem}>
-            <Text
-              style={styles.eventNumber}
-              testID="simulation-speeding-count"
-            >
-              {matchedSamples > 0
-                ? speedingCount
-                : '—'}
-            </Text>
-
-            <Text style={styles.eventLabel}>
-              Speeding
-            </Text>
-
-            {!speedingComplete && (
-              <Text style={styles.partialLabel}>
-                {matchedSamples > 0
-                  ? 'Partial'
-                  : 'Unknown'}
-              </Text>
-            )}
-          </View>
-
-          <View style={styles.eventItem}>
-            <Text
-              style={styles.eventNumber}
-              testID="simulation-braking-count"
-            >
-              {accelerationComplete
-                ? brakingCount
-                : '—'}
-            </Text>
-
-            <Text style={styles.eventLabel}>
-              Harsh Braking
-            </Text>
-          </View>
-
-          <View style={styles.eventItem}>
-            <Text
-              style={styles.eventNumber}
-              testID="simulation-acceleration-count"
-            >
-              {accelerationComplete
-                ? accelerationCount
-                : '—'}
-            </Text>
-
-            <Text style={styles.eventLabel}>
-              Rapid Acceleration
-            </Text>
-          </View>
-        </View>
-
-        <Text style={styles.muted}>
-          {events.length === 0
-            ? 'No driving events detected within the available measurements.'
-            : `${events.length} driving event measurements detected.`}
-        </Text>
-
-        {events.slice(0, 10).map(
-          (event, index) => (
-            <View
-              key={`${event.sequenceNo}-${event.eventType}-${index}`}
-              style={styles.eventDetail}
-            >
-              <Text style={styles.eventDetailTitle}>
-                {event.eventType === 'speeding'
-                  ? 'Speeding'
-                  : event.eventType ===
-                    'harsh_braking'
-                    ? 'Harsh Braking'
-                    : 'Rapid Acceleration'}
-              </Text>
-
-              <Text style={styles.muted}>
-                {new Date(
-                  event.timestamp,
-                ).toLocaleTimeString()}
-              </Text>
-
-              <DetailRow
-                label="Measured Value"
-                value={`${event.measuredValue.toFixed(
-                  2,
-                )} ${event.unit}`}
-              />
-
-              <DetailRow
-                label="Detection Threshold"
-                value={`${event.threshold} ${event.unit}`}
-              />
-
-              {event.speedLimitKmh !== null && (
-                <DetailRow
-                  label="Estimated Road Limit"
-                  value={`${event.speedLimitKmh} km/h`}
-                />
-              )}
-            </View>
-          ),
-        )}
-
-        {events.length > 10 && (
-          <Text style={styles.muted}>
-            Showing the first 10 of {events.length}{' '}
-            detected event measurements.
-          </Text>
-        )}
-      </View>
-
-      {/* Missing data warning */}
-
-      {!speedingComplete && (
-        <View style={styles.warning}>
-          <Text style={styles.warningTitle}>
-            Incomplete Speed Limit Coverage
-          </Text>
-
-          <Text style={styles.warningText}>
-            {displayedProvisionalScore !== null
-              ? 'Some road speed limits remain unavailable. However, the detected speeding measurements have already reached the maximum speeding deduction, allowing a provisional score to be calculated.'
-              : 'A complete driving score requires sufficient measurements for all three event categories. Missing road speed limits cannot be interpreted as safe driving.'}
-          </Text>
-        </View>
-      )}
-
-      {/* Driving score */}
-
-      {displayedProvisionalScore !== null ? (
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>
-            Provisional Driving Score
+            Recorded route
           </Text>
 
-          <View style={styles.scoreContainer}>
-            <Text
-              style={styles.provisionalScoreValue}
-              testID="simulation-provisional-score"
-            >
-              {displayedProvisionalScore.totalScore}/100
+          <TripRoute samples={samples} />
+        </View>
+
+        {/* Road speed limits */}
+
+        <View style={styles.card}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitleInline}>
+              Road speed limits
             </Text>
 
-            <Text style={styles.scoreStatus}>
-              PROVISIONAL RESULT
+            <View
+              style={[
+                styles.lookupBadge,
+                lookupStatus === 'completed' &&
+                  styles.lookupBadgeComplete,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.lookupBadgeText,
+                  lookupStatus === 'completed' &&
+                    styles.lookupBadgeTextComplete,
+                ]}
+              >
+                {lookupStatus === 'idle'
+                  ? 'Not started'
+                  : lookupStatus === 'loading'
+                    ? 'Analyzing'
+                    : lookupStatus === 'completed'
+                      ? 'Completed'
+                      : 'Failed'}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.coverageHeader}>
+            <Text style={styles.detailLabel}>
+              Coverage
+            </Text>
+
+            <Text
+              style={styles.coverageValue}
+              testID="simulation-coverage"
+            >
+              {coveragePercent.toFixed(1)}%
             </Text>
           </View>
 
-          <View style={styles.scoreProgressTrack}>
+          <View style={styles.progressTrack}>
             <View
               style={[
-                styles.scoreProgressFill,
+                styles.progressFill,
                 {
-                  width: `${displayedProvisionalScore.totalScore}%`,
+                  width: `${coveragePercent}%`,
                 },
               ]}
             />
           </View>
 
-          <DetailRow
-            label="Starting Score"
-            value="100"
-          />
+          <View style={styles.coverageStatistics}>
+            <View style={styles.coverageStat}>
+              <Text style={styles.coverageStatValue}>
+                {matchedSamples}
+              </Text>
 
-          <DetailRow
-            label="Speeding Deduction"
-            value={`-${knownSpeedingDeduction}`}
-          />
+              <Text style={styles.metricLabel}>
+                Matched readings
+              </Text>
+            </View>
 
-          <DetailRow
-            label="Harsh Braking Deduction"
-            value={String(
-              -Math.min(brakingCount * 4, 30),
-            )}
-          />
+            <View style={styles.coverageDivider} />
 
-          <DetailRow
-            label="Rapid Acceleration Deduction"
-            value={String(
-              -Math.min(accelerationCount * 3, 30),
-            )}
-          />
+            <View style={styles.coverageStat}>
+              <Text style={styles.coverageStatValue}>
+                {unmatchedSamples}
+              </Text>
 
-          <DetailRow
-            label="Speed Limit Coverage"
-            value={`${coveragePercent.toFixed(1)}%`}
-          />
-
-          <DetailRow
-            label="Scoring Rules"
-            value="score-v1"
-          />
-
-          <View style={styles.warning}>
-            <Text style={styles.warningTitle}>
-              Maximum Speeding Deduction Reached
-            </Text>
-
-            <Text style={styles.warningText}>
-              The detected speeding measurements have
-              already reached the maximum speeding
-              deduction of 40 points. Additional
-              speeding measurements cannot reduce
-              the score further under score-v1.
-            </Text>
+              <Text style={styles.metricLabel}>
+                Unmatched readings
+              </Text>
+            </View>
           </View>
 
           <Text style={styles.disclaimer}>
-            This provisional simulation score is
-            conditional on the validity of the
-            estimated road speed limits. It does not
-            indicate complete speed limit coverage.
+            Running analysis sends the test route
+            coordinates to Valhalla using
+            OpenStreetMap data.
+          </Text>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.primaryButton,
+              lookupLoading &&
+                styles.disabledButton,
+              pressed &&
+                styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityState={{
+              disabled: lookupLoading,
+              busy: lookupLoading,
+            }}
+            testID="analyze-speed-limits"
+            disabled={lookupLoading}
+            onPress={
+              analyzeRoadSpeedLimits
+            }
+          >
+            {lookupLoading ? (
+              <View style={styles.loadingRow}>
+                <ActivityIndicator
+                  size="small"
+                  color={COLORS.white}
+                />
+
+                <Text style={styles.primaryButtonText}>
+                  Analyzing road limits...
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.primaryButtonText}>
+                {lookupStatus === 'idle'
+                  ? 'Analyze Road Speed Limits'
+                  : 'Run Speed Limit Analysis Again'}
+              </Text>
+            )}
+          </Pressable>
+
+          {lookupError && (
+            <Text
+              style={styles.errorText}
+              testID="simulation-lookup-error"
+            >
+              {lookupError}
+            </Text>
+          )}
+
+          <Text style={styles.disclaimer}>
+            Road limits are estimates. GPS accuracy
+            was not provided, and current limits
+            may differ from those on the recording
+            date.
           </Text>
         </View>
-      ) : (
-        <TripScoreBreakdown
-          state={{
-            status: 'loaded',
-            result: score,
-          }}
-        />
-      )}
 
-      {/* Final summary */}
+        {/* Driving events */}
 
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>
-          Analysis Summary
-        </Text>
-
-        <Text style={styles.muted}>
-          This simulation uses the same event
-          detector and score-v1 rules as saved
-          driver trips.
-        </Text>
-
-        <Text
-          style={styles.summaryText}
-          testID="simulation-score-summary"
-        >
-          {summaryMessage}
-        </Text>
-
-        {displayedProvisionalScore !== null && (
-          <Text style={styles.muted}>
-            Road speed limits were available for{' '}
-            {matchedSamples} of {samples.length}{' '}
-            measurements. The remaining{' '}
-            {unmatchedSamples} measurements
-            were not evaluated for speeding.
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>
+            Driving events
           </Text>
-        )}
 
-        <Text style={styles.disclaimer}>
-          Results are intended for academic
-          demonstration and do not represent a
-          certified insurance risk assessment.
-        </Text>
-      </View>
+          <View style={styles.eventRow}>
+            <EventTile
+              label="Speeding readings"
+              value={
+                matchedSamples > 0
+                  ? speedingCount
+                  : '—'
+              }
+              status={
+                !speedingComplete
+                  ? matchedSamples > 0
+                    ? 'Partial'
+                    : 'Unknown'
+                  : undefined
+              }
+              testID="simulation-speeding-count"
+            />
 
-      {backButton}
-    </ScrollView>
+            <EventTile
+              label="Harsh braking"
+              value={
+                accelerationComplete
+                  ? brakingCount
+                  : '—'
+              }
+              testID="simulation-braking-count"
+            />
+
+            <EventTile
+              label="Rapid acceleration"
+              value={
+                accelerationComplete
+                  ? accelerationCount
+                  : '—'
+              }
+              testID="simulation-acceleration-count"
+            />
+          </View>
+
+          {!speedingComplete && (
+            <Text style={styles.warningText}>
+              {matchedSamples > 0
+                ? 'Speeding analysis has partial coverage.'
+                : 'Speeding analysis requires road speed limits.'}
+            </Text>
+          )}
+
+          {matchedSamples > 0 && (
+            <>
+              <View style={styles.divider} />
+
+              <DetailRow
+                label="Speeding episodes"
+                value={String(
+                  speedingEpisodeCount,
+                )}
+              />
+
+              <DetailRow
+                label="Longest episode"
+                value={
+                  speedingEpisodeCount > 0
+                    ? formatDuration(
+                        longestSpeedingEpisodeSeconds *
+                          1000,
+                      )
+                    : '—'
+                }
+              />
+
+              <DetailRow
+                label="Maximum over road limit"
+                value={
+                  maximumSpeedingExcessKmh !==
+                  null
+                    ? `+${maximumSpeedingExcessKmh.toFixed(
+                        1,
+                      )} km/h`
+                    : '—'
+                }
+              />
+
+              <DetailRow
+                label="Observed speeding duration"
+                value={formatDuration(
+                  totalObservedSpeedingDurationSeconds *
+                    1000,
+                )}
+              />
+
+              <Text style={styles.disclaimer}>
+                Episodes group consecutive speeding
+                readings. Duration excludes gaps
+                between episodes. Scoring still
+                uses individual readings.
+              </Text>
+            </>
+          )}
+
+          {/* Expandable speeding episodes */}
+
+          {speedingEpisodes.length > 0 && (
+            <>
+              <Pressable
+                style={styles.expandButton}
+                accessibilityRole="button"
+                accessibilityState={{
+                  expanded: showEpisodes,
+                }}
+                testID="toggle-speeding-episodes"
+                onPress={() =>
+                  setShowEpisodes(
+                    current => !current,
+                  )
+                }
+              >
+                <Text style={styles.expandButtonText}>
+                  {showEpisodes
+                    ? 'Hide speeding episodes'
+                    : `View speeding episodes (${speedingEpisodeCount})`}
+                </Text>
+
+                <View
+                  style={[
+                    styles.downChevron,
+                    showEpisodes &&
+                      styles.upChevron,
+                  ]}
+                />
+              </Pressable>
+
+              {showEpisodes && (
+                <View>
+                  {speedingEpisodes.map(
+                    (episode, index) => (
+                      <View
+                        key={`${episode.startSequenceNo}-${episode.endSequenceNo}`}
+                        style={styles.episodeCard}
+                      >
+                        <View style={styles.episodeHeader}>
+                          <Text style={styles.episodeTitle}>
+                            Episode {index + 1}
+                          </Text>
+
+                          <View style={styles.episodeBadge}>
+                            <Text style={styles.episodeBadgeText}>
+                              +{episode.maximumExcessKmh.toFixed(
+                                1,
+                              )}{' '}
+                              km/h
+                            </Text>
+                          </View>
+                        </View>
+
+                        <Text style={styles.episodeTime}>
+                          {formatTime(
+                            episode.startedAt,
+                            true,
+                          )}
+                          {' – '}
+                          {formatTime(
+                            episode.endedAt,
+                            true,
+                          )}
+                        </Text>
+
+                        <View style={styles.episodeDivider} />
+
+                        <DetailRow
+                          label="Peak speed"
+                          value={`${episode.maximumSpeedKmh.toFixed(
+                            1,
+                          )} km/h`}
+                        />
+
+                        <DetailRow
+                          label="Estimated road limit"
+                          value={
+                            episode.minimumSpeedLimitKmh ===
+                            episode.maximumSpeedLimitKmh
+                              ? `${episode.minimumSpeedLimitKmh} km/h`
+                              : `${episode.minimumSpeedLimitKmh}–${episode.maximumSpeedLimitKmh} km/h`
+                          }
+                        />
+
+                        <DetailRow
+                          label="Observed duration"
+                          value={formatDuration(
+                            episode.durationSeconds *
+                              1000,
+                          )}
+                        />
+
+                        <DetailRow
+                          label="Speeding readings"
+                          value={String(
+                            episode.measurementCount,
+                          )}
+                        />
+                      </View>
+                    ),
+                  )}
+                </View>
+              )}
+            </>
+          )}
+
+          {/* Expandable raw measurements */}
+
+          {events.length > 0 && (
+            <>
+              <Pressable
+                style={styles.expandButton}
+                accessibilityRole="button"
+                accessibilityState={{
+                  expanded: showMeasurements,
+                }}
+                testID="toggle-event-measurements"
+                onPress={() =>
+                  setShowMeasurements(
+                    current => !current,
+                  )
+                }
+              >
+                <Text style={styles.expandButtonText}>
+                  {showMeasurements
+                    ? 'Hide event measurements'
+                    : `View event measurements (${events.length})`}
+                </Text>
+
+                <View
+                  style={[
+                    styles.downChevron,
+                    showMeasurements &&
+                      styles.upChevron,
+                  ]}
+                />
+              </Pressable>
+
+              {showMeasurements && (
+                <View>
+                  {events.slice(0, 10).map(
+                    (event, index) => (
+                      <View
+                        key={`${event.sequenceNo}-${event.eventType}-${index}`}
+                        style={styles.episodeCard}
+                      >
+                        <Text style={styles.episodeTitle}>
+                          {event.eventType ===
+                          'speeding'
+                            ? 'Speeding'
+                            : event.eventType ===
+                                'harsh_braking'
+                              ? 'Harsh braking'
+                              : 'Rapid acceleration'}
+                        </Text>
+
+                        <Text style={styles.episodeTime}>
+                          {formatTime(
+                            event.timestamp,
+                            true,
+                          )}
+                        </Text>
+
+                        <View style={styles.episodeDivider} />
+
+                        <DetailRow
+                          label="Measured value"
+                          value={`${event.measuredValue.toFixed(
+                            2,
+                          )} ${event.unit}`}
+                        />
+
+                        <DetailRow
+                          label="Detection threshold"
+                          value={`${event.threshold} ${event.unit}`}
+                        />
+
+                        {event.speedLimitKmh !==
+                          null && (
+                          <DetailRow
+                            label="Estimated road limit"
+                            value={`${event.speedLimitKmh} km/h`}
+                          />
+                        )}
+                      </View>
+                    ),
+                  )}
+
+                  {events.length > 10 && (
+                    <Text style={styles.disclaimer}>
+                      Showing the first 10 of{' '}
+                      {events.length} event
+                      measurements.
+                    </Text>
+                  )}
+                </View>
+              )}
+            </>
+          )}
+
+          {events.length === 0 && (
+            <Text style={styles.disclaimer}>
+              No events detected within the
+              available measurements.
+            </Text>
+          )}
+        </View>
+
+        {/* GPS data quality */}
+
+        <View style={styles.card}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitleInline}>
+              GPS data quality
+            </Text>
+
+            <View style={styles.processedBadge}>
+              <Text style={styles.processedBadgeText}>
+                Processed
+              </Text>
+            </View>
+          </View>
+
+          <DetailRow
+            label="Original readings"
+            value={String(
+              trip.originalRows,
+            )}
+          />
+
+          <DetailRow
+            label="Unique readings"
+            value={String(
+              samples.length,
+            )}
+          />
+
+          <DetailRow
+            label="Duplicate timestamps"
+            value={String(
+              trip.duplicateTimestamps,
+            )}
+          />
+
+          <DetailRow
+            label="GPS accuracy"
+            value="Not provided"
+          />
+
+          <DetailRow
+            label="Acceleration analysis"
+            value={
+              accelerationComplete
+                ? 'Complete'
+                : 'Insufficient data'
+            }
+          />
+
+          <Text style={styles.disclaimer}>
+            Duplicate timestamps are consolidated
+            before event analysis.
+          </Text>
+        </View>
+
+        {/* Simulation limitations */}
+
+        <View style={styles.footer}>
+          <Text style={styles.footerTitle}>
+            Academic simulation
+          </Text>
+
+          <Text style={styles.footerText}>
+            Professor-provided GPS test data.
+            No live GPS recording or database
+            writes. Results are not a certified
+            insurance risk assessment. Provisional scores
+            depend on estimated road limits. Missing
+            limits do not count as safe driving.
+          </Text>
+        </View>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -836,94 +1321,234 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
   },
 
+  scroll: {
+    flex: 1,
+  },
+
   content: {
-    padding: 20,
-    paddingBottom: 48,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 30,
   },
 
   header: {
-    marginTop: 20,
-    marginBottom: 20,
+    backgroundColor: COLORS.white,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 18,
+  },
+
+  backButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    paddingVertical: 10,
+    gap: 8,
+    marginBottom: 10,
+  },
+
+  backChevron: {
+    width: 8,
+    height: 8,
+    borderLeftWidth: 1.8,
+    borderBottomWidth: 1.8,
+    borderColor: COLORS.navy,
+    transform: [
+      { rotate: '45deg' },
+    ],
+    marginLeft: 2,
+  },
+
+  backButtonText: {
+    color: COLORS.navy,
+    fontSize: 14,
+    fontWeight: '600',
   },
 
   eyebrow: {
     color: COLORS.orange,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 1.5,
-    marginBottom: 8,
+    letterSpacing: 0.8,
+    marginBottom: 7,
   },
 
   title: {
+    color: COLORS.navy,
     fontSize: 28,
     fontWeight: '800',
-    color: COLORS.navy,
+    letterSpacing: -0.7,
   },
 
   subtitle: {
-    fontSize: 14,
     color: COLORS.gray,
+    fontSize: 14,
+    lineHeight: 20,
     marginTop: 6,
   },
 
-  notice: {
-    backgroundColor: '#E8F0FF',
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 18,
+  scoreCard: {
+    backgroundColor: COLORS.navy,
+    borderRadius: 18,
+    padding: 18,
+    marginBottom: 14,
   },
 
-  noticeTitle: {
-    color: COLORS.navy,
+  scoreCardTitle: {
+    color: COLORS.lightText,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+
+  scoreOverview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    marginTop: 16,
+    marginBottom: 16,
+  },
+
+  ringContainer: {
+    width: RING_SIZE,
+    height: RING_SIZE,
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  ringSegment: {
+    position: 'absolute',
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+
+  ringCenter: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  ringScore: {
+    color: COLORS.white,
+    fontSize: 33,
+    fontWeight: '800',
+    lineHeight: 40,
+  },
+
+  ringMaximum: {
+    color: COLORS.lightText,
+    fontSize: 13,
+    marginTop: 2,
+  },
+
+  scoreDescription: {
+    flex: 1,
+  },
+
+  scoreBadge: {
+    backgroundColor: COLORS.darkBorder,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 7,
+    marginBottom: 8,
+  },
+
+  scoreBadgeText: {
+    color: COLORS.lightText,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+
+  provisionalBadge: {
+    backgroundColor: COLORS.warningBackground,
+  },
+
+  provisionalBadgeText: {
+    color: COLORS.warningText,
+  },
+
+  completeBadge: {
+    backgroundColor: '#244D42',
+  },
+
+  completeBadgeText: {
+    color: COLORS.lightGreen,
+  },
+
+  scoreStatus: {
+    color: COLORS.white,
     fontSize: 16,
     fontWeight: '700',
-    marginBottom: 6,
+    lineHeight: 22,
   },
 
-  noticeText: {
+  scoreMessage: {
+    color: COLORS.lightText,
     fontSize: 13,
-    color: COLORS.navy,
-    lineHeight: 20,
+    lineHeight: 19,
+    marginTop: 6,
+  },
+
+  darkDivider: {
+    height: 1,
+    backgroundColor: COLORS.darkBorder,
+    marginVertical: 10,
   },
 
   card: {
     backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 14,
-    padding: 18,
-    marginBottom: 18,
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 14,
   },
 
   sectionTitle: {
     color: COLORS.navy,
+    fontSize: 19,
+    fontWeight: '700',
+    marginBottom: 14,
+  },
+
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 14,
+  },
+
+  sectionTitleInline: {
+    flex: 1,
+    color: COLORS.navy,
     fontSize: 18,
     fontWeight: '700',
-    marginBottom: 16,
   },
 
   metricsRow: {
     flexDirection: 'row',
-    gap: 12,
-    marginBottom: 20,
+    gap: 10,
+    marginBottom: 10,
   },
 
   metric: {
     flex: 1,
     backgroundColor: COLORS.background,
-    padding: 15,
-    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 13,
+    borderRadius: 11,
   },
 
   metricValue: {
     color: COLORS.navy,
-    fontSize: 23,
+    fontSize: 24,
     fontWeight: '800',
   },
 
   metricLabel: {
     color: COLORS.gray,
     fontSize: 12,
+    lineHeight: 17,
     marginTop: 5,
   },
 
@@ -931,7 +1556,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 14,
+    paddingVertical: 6,
     gap: 12,
   },
 
@@ -939,48 +1564,113 @@ const styles = StyleSheet.create({
     flex: 1,
     color: COLORS.gray,
     fontSize: 14,
+    lineHeight: 19,
   },
 
   detailValue: {
     color: COLORS.navy,
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
     textAlign: 'right',
+  },
+
+  darkLabel: {
+    color: COLORS.lightText,
+  },
+
+  darkValue: {
+    color: COLORS.white,
+  },
+
+  highlightedValue: {
+    color: COLORS.lightOrange,
+  },
+
+  divider: {
+    height: 1,
+    backgroundColor: COLORS.border,
+    marginVertical: 10,
   },
 
   coverageHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 12,
-    marginBottom: 8,
+    marginBottom: 9,
   },
 
   coverageValue: {
     color: COLORS.navy,
-    fontSize: 18,
+    fontSize: 25,
     fontWeight: '800',
   },
 
   progressTrack: {
-    height: 9,
+    height: 8,
     borderRadius: 5,
     backgroundColor: COLORS.border,
     overflow: 'hidden',
-    marginBottom: 20,
   },
 
   progressFill: {
-    height: 9,
-    backgroundColor: COLORS.orange,
+    height: 8,
     borderRadius: 5,
+    backgroundColor: COLORS.orange,
+  },
+
+  coverageStatistics: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 16,
+    marginBottom: 6,
+  },
+
+  coverageStat: {
+    flex: 1,
+    alignItems: 'center',
+  },
+
+  coverageStatValue: {
+    color: COLORS.navy,
+    fontSize: 23,
+    fontWeight: '700',
+  },
+
+  coverageDivider: {
+    width: 1,
+    height: 35,
+    backgroundColor: COLORS.border,
+  },
+
+  lookupBadge: {
+    backgroundColor: COLORS.background,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 7,
+  },
+
+  lookupBadgeText: {
+    color: COLORS.gray,
+    fontSize: 10,
+    fontWeight: '600',
+  },
+
+  lookupBadgeComplete: {
+    backgroundColor: COLORS.greenLight,
+  },
+
+  lookupBadgeTextComplete: {
+    color: COLORS.green,
   },
 
   primaryButton: {
     backgroundColor: COLORS.navy,
-    borderRadius: 10,
-    padding: 15,
+    minHeight: 46,
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
     alignItems: 'center',
-    marginTop: 8,
+    justifyContent: 'center',
+    marginTop: 12,
   },
 
   primaryButtonText: {
@@ -991,175 +1681,200 @@ const styles = StyleSheet.create({
   },
 
   disabledButton: {
-    opacity: 0.7,
+    opacity: 0.6,
+  },
+
+  pressed: {
+    opacity: 0.75,
   },
 
   loadingRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
 
   eventRow: {
     flexDirection: 'row',
     gap: 8,
-    marginBottom: 14,
+    marginBottom: 12,
   },
 
   eventItem: {
     flex: 1,
     alignItems: 'center',
-    paddingVertical: 12,
     backgroundColor: COLORS.background,
-    borderRadius: 10,
+    borderRadius: 11,
+    paddingHorizontal: 5,
+    paddingVertical: 13,
   },
 
   eventNumber: {
-    color: COLORS.orange,
-    fontSize: 26,
+    color: COLORS.navy,
+    fontSize: 27,
     fontWeight: '800',
+  },
+
+  eventNumberDetected: {
+    color: COLORS.orange,
   },
 
   eventLabel: {
     color: COLORS.navy,
     fontSize: 11,
     fontWeight: '600',
+    lineHeight: 15,
     textAlign: 'center',
     marginTop: 6,
   },
 
   partialLabel: {
     color: COLORS.warningText,
-    fontSize: 10,
+    fontSize: 11,
     marginTop: 5,
   },
 
-  eventDetail: {
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    paddingTop: 14,
+  warningText: {
+    color: COLORS.warningText,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+
+  expandButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 13,
+    marginTop: 12,
+    gap: 10,
+  },
+
+  expandButtonText: {
+    flex: 1,
+    color: COLORS.navy,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+
+  downChevron: {
+    width: 8,
+    height: 8,
+    borderRightWidth: 1.5,
+    borderBottomWidth: 1.5,
+    borderColor: COLORS.navy,
+    transform: [
+      { rotate: '45deg' },
+    ],
+    marginRight: 3,
+    marginTop: -4,
+  },
+
+  upChevron: {
+    transform: [
+      { rotate: '225deg' },
+    ],
+    marginTop: 4,
+  },
+
+  episodeCard: {
+    backgroundColor: COLORS.background,
+    borderRadius: 12,
+    padding: 13,
     marginTop: 10,
   },
 
-  eventDetailTitle: {
-    color: COLORS.navy,
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 5,
-  },
-
-  scoreContainer: {
+  episodeHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 20,
-    backgroundColor: COLORS.background,
-    borderRadius: 12,
-    marginBottom: 16,
+    justifyContent: 'space-between',
+    gap: 8,
   },
 
-  provisionalScoreValue: {
-    fontSize: 48,
-    fontWeight: '800',
-    color: COLORS.orange,
-    textAlign: 'center',
-  },
-
-  scoreStatus: {
-    fontSize: 11,
+  episodeTitle: {
+    color: COLORS.navy,
+    fontSize: 15,
     fontWeight: '700',
-    letterSpacing: 1.2,
-    color: COLORS.warningText,
-    marginTop: 6,
   },
 
-  scoreProgressTrack: {
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: COLORS.border,
-    overflow: 'hidden',
-    marginBottom: 24,
+  episodeBadge: {
+    backgroundColor: '#FFE8D9',
+    borderRadius: 7,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
   },
 
-  scoreProgressFill: {
-    height: 10,
-    backgroundColor: COLORS.orange,
-    borderRadius: 5,
+  episodeBadgeText: {
+    color: '#B94B12',
+    fontSize: 12,
+    fontWeight: '700',
   },
 
-  muted: {
+  episodeTime: {
     color: COLORS.gray,
-    fontSize: 14,
-    lineHeight: 21,
-    marginBottom: 8,
+    fontSize: 13,
+    marginTop: 5,
+  },
+
+  episodeDivider: {
+    backgroundColor: COLORS.border,
+    height: 1,
+    marginVertical: 8,
+  },
+
+  processedBadge: {
+    backgroundColor: COLORS.greenLight,
+    borderRadius: 7,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+
+  processedBadgeText: {
+    color: COLORS.green,
+    fontSize: 11,
+    fontWeight: '600',
   },
 
   disclaimer: {
     color: COLORS.gray,
     fontSize: 12,
     lineHeight: 18,
-    marginTop: 14,
+    marginTop: 10,
   },
 
-  warning: {
-    backgroundColor: COLORS.warningBackground,
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 18,
-  },
-
-  warningTitle: {
-    color: COLORS.warningText,
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 8,
-  },
-
-  warningText: {
-    color: COLORS.warningText,
-    fontSize: 13,
-    lineHeight: 20,
-  },
-
-  summaryText: {
-    color: COLORS.navy,
-    fontSize: 15,
-    fontWeight: '600',
-    lineHeight: 22,
-    marginBottom: 12,
-  },
-
-  backButton: {
-    backgroundColor: COLORS.orange,
-    borderRadius: 12,
-    padding: 16,
+  footer: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     alignItems: 'center',
-    marginTop: 8,
   },
 
-  backButtonText: {
+  footerTitle: {
     color: COLORS.navy,
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 5,
   },
 
-  errorContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 24,
-    backgroundColor: COLORS.background,
+  footerText: {
+    color: COLORS.gray,
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: 'center',
   },
 
   errorTitle: {
     color: COLORS.red,
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: '700',
-    marginBottom: 12,
   },
 
   errorText: {
     color: COLORS.red,
     fontSize: 14,
     lineHeight: 20,
-    marginTop: 12,
-    marginBottom: 8,
+    marginTop: 10,
   },
 });

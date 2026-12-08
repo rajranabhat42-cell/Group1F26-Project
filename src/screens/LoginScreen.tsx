@@ -1,4 +1,3 @@
-
 /**
  * File Name: LoginScreen.tsx
  * Project: Mobile Driver Analytics System
@@ -10,8 +9,10 @@
  */
 
 import React, { useState } from 'react';
+
 import {
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -26,107 +27,145 @@ function LoginScreen() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // Validate the inputs before attempting login
-  
-const handleLogin = async () => {
-  const trimmedEmail = email.trim();
+  const handleLogin = async () => {
+    const trimmedEmail = email.trim();
 
-  // Check for empty fields
-  if (!trimmedEmail || !password) {
-    setError('Please enter your email and password.');
-    return;
-  }
-
-  // Validate email format
-  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-  if (!emailPattern.test(trimmedEmail)) {
-    setError('Please enter a valid email address.');
-    return;
-  }
-
-  setError('');
-  setLoading(true);
-
-  try {
-    // Authenticate using Supabase
-    const { error: authError } =
-      await supabase.auth.signInWithPassword({
-        email: trimmedEmail,
-        password: password,
-      });
-
-    if (authError) {
-      setError(authError.message);
+    if (!trimmedEmail || !password) {
+      setError('Please enter your email and password.');
       return;
     }
 
-    // Successful login will be handled by App.tsx
-    // when it detects the authenticated session.
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-  } catch {
-    setError('Unable to log in. Please try again.');
-  } finally {
-    setLoading(false);
-  }
-};
+    if (!emailPattern.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
 
+    setError('');
+    setLoading(true);
+
+    try {
+      const { error: authError } =
+        await supabase.auth.signInWithPassword({
+          email: trimmedEmail,
+          password: password,
+        });
+
+      if (authError) {
+        setError(authError.message);
+        return;
+      }
+
+      // Successful login and role-based navigation
+      // are handled by App.tsx.
+    } catch {
+      setError('Unable to log in. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <View style={styles.container} testID="login-screen">
-      <Text style={styles.title}>Welcome Back</Text>
-
-      <Text style={styles.subtitle}>
-        Log in to Mobile Driver Analytics
-      </Text>
-
-      {/* Email input */}
-      <Text style={styles.label}>Email</Text>
-      <TextInput
-        style={styles.input}
-        placeholder="Enter your email"
-        placeholderTextColor="#9B8C80"
-        value={email}
-        onChangeText={setEmail}
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="email-address"
-        autoComplete="email"
-        testID="login-email"
-      />
-
-      {/* Password input */}
-      <Text style={styles.label}>Password</Text>
-      <TextInput
-        style={styles.input}
-        placeholder="Enter your password"
-        placeholderTextColor="#9B8C80"
-        value={password}
-        onChangeText={setPassword}
-        secureTextEntry
-        autoComplete="current-password"
-        testID="login-password"
-      />
-
-      {/* Validation error */}
-      {error ? (
-        <Text style={styles.errorText} testID="login-error">
-          {error}
-        </Text>
-      ) : null}
-
-      {/* Login button */}
-      <Pressable
-        style={styles.loginButton}
-        onPress={handleLogin}
-        disabled={loading}
-        accessibilityRole="button"
-        testID="login-button"
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.loginButtonText}>
-          {loading ? 'Logging in...' : 'Log In'}
-        </Text>
-      </Pressable>
+        {/* Header */}
+
+        <View style={styles.header}>
+          <Text style={styles.eyebrow}>
+            DRIVER ANALYTICS / WELCOME BACK
+          </Text>
+
+          <Text style={styles.title}>
+            Log in.
+          </Text>
+
+          <Text style={styles.subtitle}>
+            Your journeys, in one place.
+          </Text>
+        </View>
+
+        {/* Login form */}
+
+        <View style={styles.content}>
+          <View style={styles.formCard}>
+            <Text style={styles.label}>
+              Email address
+            </Text>
+
+            <TextInput
+              style={styles.input}
+              placeholder="Enter your email"
+              placeholderTextColor="#98A2B3"
+              value={email}
+              onChangeText={setEmail}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+              autoComplete="email"
+              editable={!loading}
+              testID="login-email"
+            />
+
+            <Text style={styles.label}>
+              Password
+            </Text>
+
+            <TextInput
+              style={styles.passwordInput}
+              placeholder="Enter your password"
+              placeholderTextColor="#98A2B3"
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="current-password"
+              editable={!loading}
+              testID="login-password"
+            />
+          </View>
+
+          {/* Validation error */}
+
+          {error ? (
+            <View style={styles.errorContainer}>
+              <Text
+                style={styles.errorText}
+                testID="login-error"
+              >
+                {error}
+              </Text>
+            </View>
+          ) : null}
+
+          {/* Login button */}
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.loginButton,
+              pressed && styles.pressedButton,
+              loading && styles.disabledButton,
+            ]}
+            onPress={handleLogin}
+            disabled={loading}
+            accessibilityRole="button"
+            accessibilityState={{
+              disabled: loading,
+              busy: loading,
+            }}
+            testID="login-button"
+          >
+            <Text style={styles.loginButtonText}>
+              {loading ? 'Logging in...' : 'Log In'}
+            </Text>
+          </Pressable>
+        </View>
+      </ScrollView>
     </View>
   );
 }
@@ -134,53 +173,122 @@ const handleLogin = async () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F5F0E8',
-    padding: 24,
-    paddingTop: 80,
+    backgroundColor: '#F5F7FA',
   },
-  title: {
-    fontSize: 30,
-    fontWeight: '700',
-    color: '#3E2C23',
-    marginBottom: 8,
+
+  scrollContent: {
+    flexGrow: 1,
+    paddingBottom: 24,
   },
-  subtitle: {
-    fontSize: 15,
-    color: '#7A6555',
-    marginBottom: 32,
+
+  header: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 24,
+    paddingTop: 32,
+    paddingBottom: 28,
   },
-  label: {
-    fontSize: 16,
+
+  eyebrow: {
+    color: '#667085',
+    fontSize: 11,
     fontWeight: '600',
-    color: '#3E2C23',
+    letterSpacing: 0.5,
+    marginBottom: 14,
+  },
+
+  title: {
+    color: '#14233D',
+    fontSize: 36,
+    fontWeight: '800',
+    letterSpacing: -1,
     marginBottom: 8,
   },
+
+  subtitle: {
+    color: '#667085',
+    fontSize: 16,
+    lineHeight: 24,
+  },
+
+  content: {
+    paddingHorizontal: 24,
+    paddingTop: 24,
+  },
+
+  formCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 20,
+    marginBottom: 20,
+  },
+
+  label: {
+    color: '#14233D',
+    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+
   input: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E3D9CC',
-    borderRadius: 10,
-    padding: 14,
-    fontSize: 16,
-    color: '#3E2C23',
+    borderColor: '#E4E7EC',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    minHeight: 54,
+    fontSize: 15,
+    color: '#14233D',
     marginBottom: 20,
   },
-  errorText: {
-    color: '#C0392B',
-    fontSize: 14,
-    marginBottom: 12,
+
+  passwordInput: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E4E7EC',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    minHeight: 54,
+    fontSize: 15,
+    color: '#14233D',
   },
-  loginButton: {
-    backgroundColor: '#3E2C23',
-    padding: 16,
+
+  errorContainer: {
+    backgroundColor: '#FEE2E2',
     borderRadius: 10,
-    alignItems: 'center',
-    marginTop: 8,
+    padding: 12,
+    marginBottom: 16,
   },
+
+  errorText: {
+    color: '#B42318',
+    fontSize: 13,
+    lineHeight: 20,
+  },
+
+  loginButton: {
+    backgroundColor: '#FF6B20',
+    minHeight: 54,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+  },
+
   loginButtonText: {
-    color: '#FFFFFF',
+    color: '#14233D',
     fontSize: 16,
-    fontWeight: '600',
+    fontWeight: '700',
+  },
+
+  pressedButton: {
+    opacity: 0.85,
+  },
+
+  disabledButton: {
+    opacity: 0.6,
   },
 });
 

@@ -2,16 +2,19 @@
  * File Name: TripComparisonScreen.tsx
  * Project: Mobile Driver Analytics System
  * Author: Jacob Fonseca
- * Description: Lets a driver pick two of their saved trips and compare
- * the same statistics side by side.
+ * Description: Side-by-side comparison of saved trips.
  * User Story: US10 / AB#55
- * Task: AB#60
- *
- * @format
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, {
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+
 import {
+  ActivityIndicator,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -24,19 +27,42 @@ import {
   type ComparedTrip,
   type ComparisonRow,
 } from '../services/TripComparisonService';
+
 import {
   formatTripDistance,
   type TripHistoryItem,
 } from '../services/TripHistoryService';
 
+import {
+  loadSavedTripScoreAnalysis,
+} from '../services/SavedTripScoreAnalysisService';
+
+import {
+  calculateTripScore,
+  type TripEventAnalysis,
+  type ScoreCategory,
+} from '../services/TripScoreCalculator';
+
 export const COMPARISON_LOAD_ERROR =
   'Could not load these trips for comparison.';
+
+type AnalysisRow = {
+  key: string;
+  label: string;
+  first: string;
+  second: string;
+};
 
 type ComparisonState =
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; rows: ComparisonRow[]; labels: [string, string] };
+  | {
+      status: 'ready';
+      rows: ComparisonRow[];
+      analysisRows: AnalysisRow[];
+      scoreLoadFailed: boolean;
+    };
 
 type TripComparisonScreenProps = {
   trips: TripHistoryItem[];
@@ -45,10 +71,256 @@ type TripComparisonScreenProps = {
   onRetryTrips?: () => void;
   loadTrip: (tripId: string) => Promise<ComparedTrip>;
   onBack: () => void;
+  onSelectTrip?: (trip: TripHistoryItem) => void;
 };
 
-function formatTripLabel(trip: TripHistoryItem): string {
-  return new Date(trip.startedAt).toLocaleString();
+type TripSlot = 0 | 1;
+
+const COLORS = {
+  navy: '#14233D',
+  orange: '#FF6B20',
+  white: '#FFFFFF',
+  background: '#F5F7FA',
+  gray: '#667085',
+  border: '#E4E7EC',
+  red: '#B42318',
+  warning: '#92651C',
+  warningLight: '#FFF4D6',
+};
+
+const ANALYSIS_METRICS: {
+  key: ScoreCategory;
+  label: string;
+}[] = [
+  {
+    key: 'speeding',
+    label: 'Speeding readings',
+  },
+  {
+    key: 'harshBraking',
+    label: 'Harsh braking',
+  },
+  {
+    key: 'rapidAcceleration',
+    label: 'Rapid accel.',
+  },
+];
+
+const METRIC_LABELS: Record<string, string> = {
+  distance: 'Distance',
+  duration: 'Duration',
+  averageSpeed: 'Avg. speed',
+  maximumSpeed: 'Max. speed',
+  gpsSamples: 'GPS samples',
+};
+
+function formatTripLabel(
+  trip: TripHistoryItem,
+): string {
+  const date = new Date(trip.startedAt);
+
+  if (!Number.isFinite(date.getTime())) {
+    return 'Date unavailable';
+  }
+
+  const day = date.toLocaleDateString(
+    'en-GB',
+    {
+      day: '2-digit',
+      month: 'short',
+    },
+  );
+
+  const time = date.toLocaleTimeString(
+    'en-GB',
+    {
+      hour: '2-digit',
+      minute: '2-digit',
+    },
+  );
+
+  return `${day}, ${time}`;
+}
+
+function formatDuration(
+  trip: TripHistoryItem,
+): string {
+  const seconds =
+    typeof trip.durationSeconds === 'number' &&
+    Number.isFinite(trip.durationSeconds) &&
+    trip.durationSeconds >= 0
+      ? Math.floor(trip.durationSeconds)
+      : trip.endedAt
+        ? Math.floor(
+            (new Date(trip.endedAt).getTime() -
+              new Date(trip.startedAt).getTime()) /
+              1000,
+          )
+        : null;
+
+  if (
+    seconds === null ||
+    !Number.isFinite(seconds) ||
+    seconds < 0
+  ) {
+    return 'Unavailable';
+  }
+
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(
+    (seconds % 3600) / 60,
+  );
+  const remaining = seconds % 60;
+
+  if (hours > 0) {
+    return `${hours}h ${minutes}m${
+      remaining > 0 ? ` ${remaining}s` : ''
+    }`;
+  }
+
+  return `${minutes}m${
+    remaining > 0 ? ` ${remaining}s` : ''
+  }`;
+}
+
+function formatEventCount(
+  analysis: TripEventAnalysis | null,
+  category: ScoreCategory,
+): string {
+  const result = analysis?.[category];
+
+  return result?.status === 'completed'
+    ? String(result.eventCount)
+    : 'Unavailable';
+}
+
+function formatScore(
+  analysis: TripEventAnalysis | null,
+): string {
+  const result = calculateTripScore(analysis);
+
+  return result.status === 'scored'
+    ? `${result.totalScore}/100`
+    : 'Unavailable';
+}
+
+function formatDisplayValue(
+  value: string,
+): string {
+  return value === 'Unavailable'
+    ? '—'
+    : value;
+}
+
+async function loadAnalysisSafely(
+  tripId: string,
+): Promise<{
+  analysis: TripEventAnalysis | null;
+  failed: boolean;
+}> {
+  try {
+    const analysis =
+      await loadSavedTripScoreAnalysis(tripId);
+
+    return {
+      analysis,
+      failed: false,
+    };
+  } catch {
+    return {
+      analysis: null,
+      failed: true,
+    };
+  }
+}
+
+function buildAnalysisRows(
+  first: TripEventAnalysis | null,
+  second: TripEventAnalysis | null,
+): AnalysisRow[] {
+  return [
+    ...ANALYSIS_METRICS.map(metric => ({
+      key: metric.key,
+      label: metric.label,
+      first: formatEventCount(
+        first,
+        metric.key,
+      ),
+      second: formatEventCount(
+        second,
+        metric.key,
+      ),
+    })),
+    {
+      key: 'score',
+      label: 'Trip score',
+      first: formatScore(first),
+      second: formatScore(second),
+    },
+  ];
+}
+
+type MetricRowProps = {
+  label: string;
+  first: string;
+  second: string;
+  testID?: string;
+  highlighted?: boolean;
+};
+
+function MetricRow({
+  label,
+  first,
+  second,
+  testID,
+  highlighted = false,
+}: MetricRowProps) {
+  return (
+    <View
+      style={[
+        styles.metricRow,
+        highlighted && styles.scoreRow,
+      ]}
+      testID={testID}
+    >
+      <Text
+        style={[
+          styles.metricLabel,
+          highlighted && styles.highlightedLabel,
+        ]}
+      >
+        {label}
+      </Text>
+
+      <Text
+        accessibilityLabel={first}
+        style={[
+          styles.metricValue,
+          highlighted && styles.highlightedValue,
+          first === 'Unavailable' &&
+            styles.unavailableValue,
+        ]}
+      >
+        {formatDisplayValue(first)}
+      </Text>
+
+      <Text
+        accessibilityLabel={second}
+        style={[
+          styles.metricValue,
+          highlighted && styles.highlightedValue,
+          second === 'Unavailable' &&
+            styles.unavailableValue,
+        ]}
+      >
+        {formatDisplayValue(second)}
+      </Text>
+    </View>
+  );
 }
 
 function TripComparisonScreen({
@@ -57,14 +329,21 @@ function TripComparisonScreen({
   tripsError = null,
   onRetryTrips,
   loadTrip,
-  onBack,
 }: TripComparisonScreenProps) {
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [comparison, setComparison] = useState<ComparisonState>({
-    status: 'idle',
-  });
+  const [selectedIds, setSelectedIds] =
+    useState<[string | null, string | null]>([
+      null,
+      null,
+    ]);
 
-  // Only the latest comparison request may update the screen.
+  const [activePicker, setActivePicker] =
+    useState<TripSlot | null>(null);
+
+  const [comparison, setComparison] =
+    useState<ComparisonState>({
+      status: 'idle',
+    });
+
   const requestRef = useRef(0);
 
   useEffect(() => {
@@ -73,33 +352,129 @@ function TripComparisonScreen({
     };
   }, []);
 
-  const toggleTrip = (tripId: string) => {
+  const sortedTrips = [...trips].sort(
+    (first, second) =>
+      new Date(second.startedAt).getTime() -
+      new Date(first.startedAt).getTime(),
+  );
+
+  const firstTrip = trips.find(
+    trip => trip.id === selectedIds[0],
+  );
+
+  const secondTrip = trips.find(
+    trip => trip.id === selectedIds[1],
+  );
+
+  const selectedCount =
+    Number(Boolean(firstTrip)) +
+    Number(Boolean(secondTrip));
+
+  const canCompare =
+    Boolean(firstTrip) &&
+    Boolean(secondTrip) &&
+    firstTrip?.id !== secondTrip?.id &&
+    !isLoadingTrips &&
+    !tripsError &&
+    comparison.status !== 'loading';
+
+  function selectTrip(
+    slot: TripSlot,
+    tripId: string,
+  ) {
+    const otherSlot = slot === 0 ? 1 : 0;
+
+    if (selectedIds[otherSlot] === tripId) {
+      return;
+    }
+
     requestRef.current += 1;
-    setComparison({ status: 'idle' });
-    setSelectedIds(current => {
-      if (current.includes(tripId)) {
-        return current.filter(id => id !== tripId);
-      }
 
-      return current.length < 2 ? [...current, tripId] : current;
+    setComparison({
+      status: 'idle',
     });
-  };
 
-  const runComparison = async () => {
-    const [firstId, secondId] = selectedIds;
+    setSelectedIds(current => {
+      const next: [
+        string | null,
+        string | null,
+      ] = [...current];
 
-    if (!firstId || !secondId || firstId === secondId) {
+      next[slot] = tripId;
+
+      return next;
+    });
+
+    setActivePicker(null);
+  }
+
+  function clearTrip(slot: TripSlot) {
+    requestRef.current += 1;
+
+    setComparison({
+      status: 'idle',
+    });
+
+    setSelectedIds(current => {
+      const next: [
+        string | null,
+        string | null,
+      ] = [...current];
+
+      next[slot] = null;
+
+      return next;
+    });
+
+    setActivePicker(null);
+  }
+
+  async function runComparison() {
+    if (
+      !canCompare ||
+      !firstTrip ||
+      !secondTrip
+    ) {
       return;
     }
 
     const request = ++requestRef.current;
-    setComparison({ status: 'loading' });
+
+    setComparison({
+      status: 'loading',
+    });
 
     try {
-      const [first, second] = await Promise.all([
-        loadTrip(firstId),
-        loadTrip(secondId),
-      ]);
+      // Load authenticated saved trips.
+      const [first, second] =
+        await Promise.all([
+          loadTrip(firstTrip.id),
+          loadTrip(secondTrip.id),
+        ]);
+
+      if (request !== requestRef.current) {
+        return;
+      }
+
+      const rows = compareTrips(
+        first,
+        second,
+      ).map(row =>
+        row.key === 'duration'
+          ? {
+              ...row,
+              first: formatDuration(first.trip),
+              second: formatDuration(second.trip),
+            }
+          : row,
+      );
+
+      // Load individual driving analysis.
+      const [firstResult, secondResult] =
+        await Promise.all([
+          loadAnalysisSafely(first.trip.id),
+          loadAnalysisSafely(second.trip.id),
+        ]);
 
       if (request !== requestRef.current) {
         return;
@@ -107,287 +482,816 @@ function TripComparisonScreen({
 
       setComparison({
         status: 'ready',
-        rows: compareTrips(first, second),
-        labels: [formatTripLabel(first.trip), formatTripLabel(second.trip)],
+        rows,
+        analysisRows: buildAnalysisRows(
+          firstResult.analysis,
+          secondResult.analysis,
+        ),
+        scoreLoadFailed:
+          firstResult.failed ||
+          secondResult.failed,
       });
     } catch {
       if (request === requestRef.current) {
-        setComparison({ status: 'error', message: COMPARISON_LOAD_ERROR });
+        setComparison({
+          status: 'error',
+          message: COMPARISON_LOAD_ERROR,
+        });
       }
     }
-  };
+  }
 
-  const canCompare =
-    selectedIds.length === 2 && comparison.status !== 'loading';
+  function renderSelector(
+    slot: TripSlot,
+    trip: TripHistoryItem | undefined,
+  ) {
+    const label = slot === 0
+      ? 'Trip A'
+      : 'Trip B';
+
+    return (
+      <Pressable
+        style={({ pressed }) => [
+          styles.selector,
+          pressed && styles.pressed,
+        ]}
+        onPress={() =>
+          setActivePicker(slot)
+        }
+        accessibilityRole="button"
+        accessibilityLabel={`Select ${label}`}
+        testID={`select-trip-${slot === 0 ? 'a' : 'b'}`}
+      >
+        <Text style={styles.selectorLabel}>
+          {label}
+        </Text>
+
+        <Text
+          style={[
+            styles.selectorValue,
+            !trip && styles.selectorPlaceholder,
+          ]}
+        >
+          {trip
+            ? formatTripLabel(trip)
+            : 'Choose a trip'}
+        </Text>
+
+        <View style={styles.chevron} />
+      </Pressable>
+    );
+  }
 
   return (
-    <ScrollView
+    <View
       style={styles.screen}
-      contentContainerStyle={styles.content}
       testID="trip-comparison-screen"
     >
-      <Pressable
-        style={styles.backButton}
-        onPress={onBack}
-        accessibilityRole="button"
-        testID="back-from-comparison"
+      <ScrollView
+        contentContainerStyle={
+          styles.scrollContent
+        }
+        showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.buttonText}>Back to Dashboard</Text>
-      </Pressable>
+        {/* Header */}
 
-      <Text style={styles.title}>Compare Trips</Text>
-      <Text style={styles.subtitle}>
-        Choose two of your saved trips to compare.
-      </Text>
-
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Your Trips</Text>
-
-        {isLoadingTrips ? (
-          <Text style={styles.placeholder} testID="comparison-trips-loading">
-            Loading trips...
+        <View style={styles.header}>
+          <Text style={styles.eyebrow}>
+            SIDE BY SIDE
           </Text>
-        ) : tripsError ? (
-          <View>
-            <Text style={styles.errorText} testID="comparison-trips-error">
-              {tripsError}
-            </Text>
 
-            {onRetryTrips && (
-              <Pressable
-                style={styles.retryButton}
-                onPress={onRetryTrips}
-                accessibilityRole="button"
-                testID="retry-comparison-trips"
+          <Text style={styles.title}>
+            Compare two trips
+          </Text>
+
+          <Text style={styles.subtitle}>
+            Same measures. Separate trip scores.
+          </Text>
+        </View>
+
+        <View style={styles.content}>
+          {/* Compact trip selection */}
+
+          <View style={styles.card}>
+            {isLoadingTrips ? (
+              <Text
+                style={styles.placeholder}
+                testID="comparison-trips-loading"
               >
-                <Text style={styles.buttonText}>Retry</Text>
-              </Pressable>
+                Loading trips...
+              </Text>
+            ) : tripsError ? (
+              <>
+                <Text
+                  style={styles.errorText}
+                  testID="comparison-trips-error"
+                >
+                  {tripsError}
+                </Text>
+
+                {onRetryTrips && (
+                  <Pressable
+                    style={styles.compareButton}
+                    onPress={onRetryTrips}
+                    accessibilityRole="button"
+                    testID="retry-comparison-trips"
+                  >
+                    <Text style={styles.buttonText}>
+                      Retry
+                    </Text>
+                  </Pressable>
+                )}
+              </>
+            ) : trips.length < 2 ? (
+              <Text
+                style={styles.placeholder}
+                testID="comparison-empty"
+              >
+                You need at least two saved trips
+                to compare.
+              </Text>
+            ) : (
+              <>
+                {renderSelector(0, firstTrip)}
+                {renderSelector(1, secondTrip)}
+
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.compareButton,
+                    !canCompare && styles.disabled,
+                    pressed && styles.pressed,
+                  ]}
+                  disabled={!canCompare}
+                  onPress={runComparison}
+                  accessibilityRole="button"
+                  accessibilityState={{
+                    disabled: !canCompare,
+                    busy:
+                      comparison.status ===
+                      'loading',
+                  }}
+                  testID="compare-selected-trips"
+                >
+                  {comparison.status ===
+                  'loading' ? (
+                    <ActivityIndicator
+                      color={COLORS.navy}
+                    />
+                  ) : (
+                    <Text style={styles.buttonText}>
+                      {selectedCount === 2
+                        ? 'Compare Trips'
+                        : `Select ${2 - selectedCount} more`}
+                    </Text>
+                  )}
+                </Pressable>
+              </>
             )}
           </View>
-        ) : trips.length < 2 ? (
-          <Text style={styles.placeholder} testID="comparison-empty">
-            You need at least two saved trips to compare.
-          </Text>
-        ) : (
-          trips.map(trip => {
-            const position = selectedIds.indexOf(trip.id);
-            const isSelected = position >= 0;
 
-            return (
-              <Pressable
-                key={trip.id}
-                style={[styles.tripOption, isSelected && styles.selectedTrip]}
-                onPress={() => toggleTrip(trip.id)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: isSelected }}
-                testID={`compare-trip-${trip.id}`}
+          {/* Loading state */}
+
+          {comparison.status === 'loading' && (
+            <View style={styles.card}>
+              <Text
+                style={styles.placeholder}
+                testID="comparison-loading"
               >
-                <Text style={styles.tripDate}>{formatTripLabel(trip)}</Text>
-                <Text style={styles.tripInfo}>
-                  {`Distance: ${formatTripDistance(trip.distanceKm)}`}
+                Loading comparison...
+              </Text>
+            </View>
+          )}
+
+          {/* Error state */}
+
+          {comparison.status === 'error' && (
+            <View style={styles.card}>
+              <Text
+                style={styles.errorText}
+                testID="comparison-error"
+              >
+                {comparison.message}
+              </Text>
+
+              <Pressable
+                style={styles.compareButton}
+                onPress={runComparison}
+                accessibilityRole="button"
+                testID="retry-comparison"
+              >
+                <Text style={styles.buttonText}>
+                  Retry
                 </Text>
-                {isSelected && (
-                  <Text style={styles.selectedText}>
-                    {`Selected as Trip ${position + 1}`}
+              </Pressable>
+            </View>
+          )}
+
+          {/* Side-by-side comparison */}
+
+          {comparison.status === 'ready' && (
+            <>
+              <View
+                style={styles.card}
+                testID="comparison-results"
+              >
+                <View style={styles.tableHeader}>
+                  <Text style={styles.metricLabel}>
+                    Metric
+                  </Text>
+
+                  <Text style={styles.tableHeading}>
+                    Trip A
+                  </Text>
+
+                  <Text style={styles.tableHeading}>
+                    Trip B
+                  </Text>
+                </View>
+
+                {comparison.rows.map(row => (
+                  <MetricRow
+                    key={row.key}
+                    label={
+                      METRIC_LABELS[row.key] ??
+                      row.label
+                    }
+                    first={row.first}
+                    second={row.second}
+                    testID={`comparison-row-${row.key}`}
+                  />
+                ))}
+
+                <View style={styles.divider} />
+
+                {comparison.analysisRows.map(
+                  row => (
+                    <MetricRow
+                      key={row.key}
+                      label={row.label}
+                      first={row.first}
+                      second={row.second}
+                      highlighted={
+                        row.key === 'score'
+                      }
+                      testID={`comparison-row-${row.key}`}
+                    />
+                  ),
+                )}
+
+                {[
+                  ...comparison.rows,
+                  ...comparison.analysisRows,
+                ].some(
+                  row =>
+                    row.first === 'Unavailable' ||
+                    row.second === 'Unavailable',
+                ) && (
+                  <Text style={styles.legend}>
+                    — Insufficient or unavailable data
                   </Text>
                 )}
+              </View>
+
+              {comparison.scoreLoadFailed && (
+                <View style={styles.warning}>
+                  <Text style={styles.warningText}>
+                    Some driving analysis results
+                    could not be loaded. Run the
+                    comparison again to retry.
+                  </Text>
+                </View>
+              )}
+            </>
+          )}
+        </View>
+      </ScrollView>
+
+      {/* Trip selection modal */}
+
+      <Modal
+        visible={activePicker !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() =>
+          setActivePicker(null)
+        }
+      >
+        <View style={styles.modalOverlay}>
+          <Pressable
+            style={styles.modalBackdrop}
+            onPress={() =>
+              setActivePicker(null)
+            }
+            accessibilityRole="button"
+            accessibilityLabel="Close trip selector"
+          />
+
+          <View style={styles.modalPanel}>
+            <View style={styles.modalHandle} />
+
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>
+                {activePicker === 0
+                  ? 'Select Trip A'
+                  : 'Select Trip B'}
+              </Text>
+
+              <Pressable
+                onPress={() =>
+                  setActivePicker(null)
+                }
+                style={styles.closeButton}
+                accessibilityRole="button"
+                testID="close-trip-picker"
+              >
+                <Text style={styles.closeText}>
+                  Close
+                </Text>
               </Pressable>
-            );
-          })
-        )}
-
-        {trips.length >= 2 && !isLoadingTrips && !tripsError && (
-          <Pressable
-            style={[styles.compareButton, !canCompare && styles.disabled]}
-            onPress={runComparison}
-            disabled={!canCompare}
-            accessibilityRole="button"
-            testID="compare-selected-trips"
-          >
-            <Text style={styles.buttonText}>
-              {selectedIds.length === 2
-                ? 'Compare Trips'
-                : `Select ${2 - selectedIds.length} more`}
-            </Text>
-          </Pressable>
-        )}
-      </View>
-
-      {comparison.status === 'loading' && (
-        <View style={styles.card}>
-          <Text style={styles.placeholder} testID="comparison-loading">
-            Loading comparison...
-          </Text>
-        </View>
-      )}
-
-      {comparison.status === 'error' && (
-        <View style={styles.card}>
-          <Text style={styles.errorText} testID="comparison-error">
-            {comparison.message}
-          </Text>
-          <Pressable
-            style={styles.retryButton}
-            onPress={runComparison}
-            accessibilityRole="button"
-            testID="retry-comparison"
-          >
-            <Text style={styles.buttonText}>Retry</Text>
-          </Pressable>
-        </View>
-      )}
-
-      {comparison.status === 'ready' && (
-        <View style={styles.card} testID="comparison-results">
-          <Text style={styles.sectionTitle}>Comparison</Text>
-
-          <View style={styles.row}>
-            <Text style={[styles.cell, styles.labelCell]}>Statistic</Text>
-            <Text style={[styles.cell, styles.headerCell]}>
-              {`Trip 1\n${comparison.labels[0]}`}
-            </Text>
-            <Text style={[styles.cell, styles.headerCell]}>
-              {`Trip 2\n${comparison.labels[1]}`}
-            </Text>
-          </View>
-
-          {comparison.rows.map(row => (
-            <View
-              key={row.key}
-              style={styles.row}
-              testID={`comparison-row-${row.key}`}
-            >
-              <Text style={[styles.cell, styles.labelCell]}>{row.label}</Text>
-              <Text style={styles.cell}>{row.first}</Text>
-              <Text style={styles.cell}>{row.second}</Text>
             </View>
-          ))}
+
+            <Text style={styles.modalSubtitle}>
+              Recorded trips · Newest first
+            </Text>
+
+            <ScrollView
+              style={styles.modalList}
+              showsVerticalScrollIndicator={false}
+            >
+              {activePicker !== null &&
+                sortedTrips.map(trip => {
+                  const slot = activePicker;
+                  const otherSlot =
+                    slot === 0 ? 1 : 0;
+
+                  const selected =
+                    selectedIds[slot] === trip.id;
+
+                  const unavailable =
+                    selectedIds[otherSlot] ===
+                    trip.id;
+
+                  return (
+                    <Pressable
+                      key={trip.id}
+                      style={[
+                        styles.tripOption,
+                        selected &&
+                          styles.selectedOption,
+                        unavailable &&
+                          styles.disabled,
+                      ]}
+                      disabled={unavailable}
+                      accessibilityRole="button"
+                      accessibilityState={{
+                        selected,
+                        disabled: unavailable,
+                      }}
+                      onPress={() => {
+                        if (unavailable) {
+                          return;
+                        }
+
+                        selectTrip(slot, trip.id);
+                      }}
+                      testID={`compare-trip-${trip.id}`}
+                    >
+                      <View style={styles.tripOptionRow}>
+                        <View style={styles.tripOptionContent}>
+                          <Text style={styles.tripDate}>
+                            {formatTripLabel(trip)}
+                          </Text>
+
+                          <Text style={styles.tripInfo}>
+                            {formatDisplayValue(
+                              formatTripDistance(
+                                trip.distanceKm,
+                              ),
+                            )}
+                            {' · '}
+                            {formatDisplayValue(
+                              formatDuration(trip),
+                            )}
+                          </Text>
+
+                          {unavailable && (
+                            <Text style={styles.selectedText}>
+                              Selected for the
+                              other trip
+                            </Text>
+                          )}
+
+                          {selected && (
+                            <Text style={styles.selectedText}>
+                              Currently selected
+                            </Text>
+                          )}
+                        </View>
+
+                        <View
+                          style={[
+                            styles.radio,
+                            selected &&
+                              styles.radioSelected,
+                          ]}
+                        >
+                          {selected && (
+                            <View style={styles.radioDot} />
+                          )}
+                        </View>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+            </ScrollView>
+
+            {activePicker !== null &&
+              selectedIds[activePicker] !==
+                null && (
+                <Pressable
+                  style={styles.clearButton}
+                  accessibilityRole="button"
+                  testID="clear-trip-selection"
+                  onPress={() => {
+                    if (activePicker !== null) {
+                      clearTrip(activePicker);
+                    }
+                  }}
+                >
+                  <Text style={styles.clearText}>
+                    Clear selection
+                  </Text>
+                </Pressable>
+              )}
+          </View>
         </View>
-      )}
-    </ScrollView>
+      </Modal>
+    </View>
   );
 }
 
-// Matches the Trip Details and dashboard styles.
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#F5F0E8',
+    backgroundColor: COLORS.background,
   },
-  content: {
-    padding: 20,
-    paddingTop: 48,
+
+  scrollContent: {
+    paddingBottom: 12,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: '#3E2C23',
+
+  header: {
+    backgroundColor: COLORS.white,
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 16,
   },
-  subtitle: {
-    fontSize: 15,
-    color: '#7A6555',
-    marginTop: 4,
-    marginBottom: 24,
-  },
-  backButton: {
-    backgroundColor: '#FF6B20',
-    borderRadius: 10,
-    padding: 14,
-    marginBottom: 24,
-    alignItems: 'center',
-  },
-  buttonText: {
-    color: '#14233D',
-    fontWeight: '700',
-    fontSize: 15,
-  },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#E3D9CC',
-  },
-  sectionTitle: {
-    fontSize: 18,
+
+  eyebrow: {
+    color: COLORS.gray,
+    fontSize: 11,
     fontWeight: '600',
-    color: '#3E2C23',
+    letterSpacing: 0.5,
+    marginBottom: 6,
+  },
+
+  title: {
+    color: COLORS.navy,
+    fontSize: 27,
+    fontWeight: '800',
+    letterSpacing: -0.8,
+  },
+
+  subtitle: {
+    color: COLORS.gray,
+    fontSize: 14,
+    lineHeight: 19,
+    marginTop: 5,
+  },
+
+  content: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+  },
+
+  card: {
+    backgroundColor: COLORS.white,
+    borderRadius: 16,
+    padding: 12,
     marginBottom: 12,
   },
-  tripOption: {
-    backgroundColor: '#F5F0E8',
-    borderRadius: 10,
-    padding: 14,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: '#E3D9CC',
-  },
-  selectedTrip: {
-    borderColor: '#FF6B20',
-    borderWidth: 2,
-  },
-  tripDate: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#3E2C23',
-  },
-  tripInfo: {
-    fontSize: 14,
-    color: '#7A6555',
-    marginTop: 4,
-  },
-  selectedText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#B94B12',
-    marginTop: 8,
-  },
-  compareButton: {
-    backgroundColor: '#FF6B20',
-    borderRadius: 10,
-    padding: 14,
-    alignItems: 'center',
-    marginTop: 6,
-  },
-  disabled: {
-    opacity: 0.5,
-  },
-  row: {
+
+  selector: {
     flexDirection: 'row',
-    paddingVertical: 10,
-    borderTopWidth: 1,
-    borderTopColor: '#E3D9CC',
+    alignItems: 'center',
+    minHeight: 46,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 8,
+    gap: 8,
   },
-  cell: {
+
+  selectorLabel: {
+    color: COLORS.navy,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+
+  selectorValue: {
     flex: 1,
+    color: COLORS.navy,
     fontSize: 14,
-    color: '#3E2C23',
-    paddingRight: 8,
-  },
-  labelCell: {
-    color: '#7A6555',
-  },
-  headerCell: {
     fontWeight: '600',
+    textAlign: 'right',
   },
-  placeholder: {
-    fontSize: 14,
-    color: '#7A6555',
-    paddingVertical: 16,
+
+  selectorPlaceholder: {
+    color: COLORS.gray,
+    fontWeight: '400',
+  },
+
+  chevron: {
+    width: 8,
+    height: 8,
+    borderRightWidth: 1.5,
+    borderBottomWidth: 1.5,
+    borderColor: COLORS.navy,
+    transform: [
+      { rotate: '45deg' },
+    ],
+    marginLeft: 4,
+    marginRight: 2,
+    marginTop: -4,
+  },
+
+  compareButton: {
+    backgroundColor: COLORS.orange,
+    borderRadius: 11,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  buttonText: {
+    color: COLORS.navy,
+    fontSize: 15,
+    fontWeight: '700',
     textAlign: 'center',
   },
-  errorText: {
-    fontSize: 14,
-    color: '#B91C1C',
-    marginVertical: 8,
+
+  disabled: {
+    opacity: 0.45,
   },
-  retryButton: {
-    backgroundColor: '#FF6B20',
+
+  pressed: {
+    opacity: 0.8,
+  },
+
+  tableHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingBottom: 9,
+    gap: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+
+  tableHeading: {
+    flex: 1,
+    color: COLORS.navy,
+    fontSize: 14,
+    fontWeight: '700',
+    textAlign: 'right',
+  },
+
+  metricRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 7,
+    gap: 6,
+  },
+
+  metricLabel: {
+    flex: 1.4,
+    color: COLORS.gray,
+    fontSize: 14,
+    lineHeight: 19,
+  },
+
+  metricValue: {
+    flex: 1,
+    color: COLORS.navy,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '600',
+    textAlign: 'right',
+  },
+
+  unavailableValue: {
+    color: COLORS.gray,
+    fontWeight: '400',
+  },
+
+  divider: {
+    height: 1,
+    backgroundColor: COLORS.border,
+    marginVertical: 3,
+  },
+
+  scoreRow: {
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    marginTop: 3,
+    paddingTop: 10,
+    paddingBottom: 8,
+  },
+
+  highlightedLabel: {
+    color: COLORS.navy,
+    fontWeight: '700',
+  },
+
+  highlightedValue: {
+    fontWeight: '700',
+  },
+
+  legend: {
+    color: COLORS.gray,
+    fontSize: 11,
+    lineHeight: 15,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    paddingTop: 8,
+    marginTop: 3,
+  },
+
+  placeholder: {
+    color: COLORS.gray,
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+    paddingVertical: 12,
+  },
+
+  errorText: {
+    color: COLORS.red,
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 10,
+  },
+
+  warning: {
+    backgroundColor: COLORS.warningLight,
     borderRadius: 10,
     padding: 12,
+    marginBottom: 12,
+  },
+
+  warningText: {
+    color: COLORS.warning,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(20,35,61,0.35)',
+  },
+
+  modalBackdrop: {
+    flex: 1,
+  },
+
+  modalPanel: {
+    backgroundColor: COLORS.white,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 28,
+    maxHeight: '75%',
+  },
+
+  modalHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: COLORS.border,
+    alignSelf: 'center',
+    marginBottom: 16,
+  },
+
+  modalHeader: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 10,
+    justifyContent: 'space-between',
+  },
+
+  modalTitle: {
+    color: COLORS.navy,
+    fontSize: 22,
+    fontWeight: '800',
+  },
+
+  modalSubtitle: {
+    color: COLORS.gray,
+    fontSize: 13,
+    marginTop: 6,
+    marginBottom: 16,
+  },
+
+  closeButton: {
+    paddingVertical: 10,
+    paddingLeft: 12,
+  },
+
+  closeText: {
+    color: COLORS.navy,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+
+  modalList: {
+    flexGrow: 0,
+  },
+
+  tripOption: {
+    backgroundColor: COLORS.background,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 10,
+  },
+
+  selectedOption: {
+    borderColor: COLORS.orange,
+  },
+
+  tripOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+
+  tripOptionContent: {
+    flex: 1,
+  },
+
+  tripDate: {
+    color: COLORS.navy,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+
+  tripInfo: {
+    color: COLORS.gray,
+    fontSize: 14,
+    marginTop: 6,
+  },
+
+  selectedText: {
+    color: COLORS.warning,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 6,
+  },
+
+  radio: {
+    width: 20,
+    height: 20,
+    borderWidth: 1.5,
+    borderColor: COLORS.gray,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 12,
+  },
+
+  radioSelected: {
+    borderColor: COLORS.orange,
+  },
+
+  radioDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: COLORS.orange,
+  },
+
+  clearButton: {
+    alignItems: 'center',
+    paddingVertical: 14,
+  },
+
+  clearText: {
+    color: COLORS.red,
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
 

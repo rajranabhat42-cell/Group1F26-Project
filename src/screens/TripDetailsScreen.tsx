@@ -1,4 +1,3 @@
-
 /**
  * File Name: TripDetailsScreen.tsx
  * Project: Mobile Driver Analytics System
@@ -8,6 +7,7 @@
  */
 
 import React from 'react';
+
 import {
   Pressable,
   ScrollView,
@@ -18,6 +18,7 @@ import {
 
 import TripRoute from '../components/TripRoute';
 import TripScoreBreakdown from '../components/TripScoreBreakdown';
+
 import { useTripScore } from '../hooks/useTripScore';
 
 import {
@@ -55,8 +56,8 @@ const COLORS = {
   white: '#FFFFFF',
   gray: '#667085',
   border: '#E4E7EC',
-  green: '#34845D',
-  red: '#B3261E',
+  green: '#408565',
+  red: '#B42318',
 };
 
 function validMeasurement(
@@ -83,12 +84,120 @@ function formatDate(
     : 'Unavailable';
 }
 
+function formatShortDate(
+  value: string,
+): string {
+  const date = new Date(value);
+
+  if (!Number.isFinite(date.getTime())) {
+    return 'Date unavailable';
+  }
+
+  const day = date.toLocaleDateString(
+    'en-GB',
+    {
+      day: '2-digit',
+      month: 'short',
+    },
+  );
+
+  const time = date.toLocaleTimeString(
+    'en-GB',
+    {
+      hour: '2-digit',
+      minute: '2-digit',
+    },
+  );
+
+  return `${day} · ${time}`;
+}
+
 function formatSpeed(
   speed: number | null,
 ): string {
   return validMeasurement(speed)
     ? `${speed.toFixed(1)} km/h`
     : 'Unavailable';
+}
+
+function formatDetailedDuration(
+  trip: TripHistoryItem,
+): string {
+  const seconds =
+    validMeasurement(trip.durationSeconds)
+      ? Math.floor(trip.durationSeconds)
+      : trip.endedAt
+        ? Math.floor(
+            (new Date(trip.endedAt).getTime() -
+              new Date(trip.startedAt).getTime()) /
+              1000,
+          )
+        : null;
+
+  if (
+    seconds === null ||
+    !Number.isFinite(seconds) ||
+    seconds < 0
+  ) {
+    return 'Unavailable';
+  }
+
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+
+  const hours = Math.floor(seconds / 3600);
+
+  const minutes = Math.floor(
+    (seconds % 3600) / 60,
+  );
+
+  const remainingSeconds = seconds % 60;
+
+  if (remainingSeconds === 0) {
+    return validMeasurement(trip.durationSeconds)
+      ? `${hours}h ${minutes}m`
+      : formatTripDuration(
+          trip.startedAt,
+          trip.endedAt,
+        );
+  }
+
+  return hours > 0
+    ? `${hours}h ${minutes}m ${remainingSeconds}s`
+    : `${minutes}m ${remainingSeconds}s`;
+}
+
+type StatRowProps = {
+  label: string;
+  value: string;
+  testID?: string;
+  highlighted?: boolean;
+};
+
+function StatRow({
+  label,
+  value,
+  testID,
+  highlighted = false,
+}: StatRowProps) {
+  return (
+    <View style={styles.statRow}>
+      <Text style={styles.statLabel}>
+        {label}
+      </Text>
+
+      <Text
+        style={[
+          styles.statValue,
+          highlighted && styles.savedText,
+        ]}
+        testID={testID}
+      >
+        {value}
+      </Text>
+    </View>
+  );
 }
 
 function TripDetailsScreen({
@@ -100,8 +209,6 @@ function TripDetailsScreen({
   onBack,
   onCompare,
 }: TripDetailsScreenProps) {
-
-  // US09: Load the real score for this saved trip.
   const {
     state: scoreState,
     retry: retryScore,
@@ -124,22 +231,8 @@ function TripDetailsScreen({
         ? statistics.distanceKm
         : null;
 
-  const minutes =
-    validMeasurement(trip.durationSeconds)
-      ? Math.floor(
-          trip.durationSeconds / 60,
-        )
-      : null;
-
   const duration =
-    minutes === null
-      ? formatTripDuration(
-          trip.startedAt,
-          trip.endedAt,
-        )
-      : `${Math.floor(minutes / 60)}h ${
-          minutes % 60
-        }m`;
+    formatDetailedDuration(trip);
 
   const recordingStatus =
     trip.recordingStatus === 'incomplete' ||
@@ -152,10 +245,10 @@ function TripDetailsScreen({
   return (
     <ScrollView
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={styles.scrollContent}
+      showsVerticalScrollIndicator={false}
       testID="trip-details-screen"
     >
-
       {/* Header */}
 
       <View style={styles.header}>
@@ -179,208 +272,170 @@ function TripDetailsScreen({
         </Pressable>
       </View>
 
-      {/* Selected trip */}
+      <View style={styles.content}>
+        {/* Selected trip */}
 
-      <View style={styles.tripSelector}>
-        <Text style={styles.tripSelectorText}>
-          {formatDate(trip.startedAt)}
-        </Text>
-      </View>
-
-      {/* GPS Route */}
-
-      <View style={styles.routeCard}>
-        <Text style={styles.sectionTitle}>
-          Trip Route
-        </Text>
-
-        {isLoadingSamples ? (
-          <Text style={styles.placeholder}>
-            Loading GPS route...
+        <View style={styles.tripSelector}>
+          <Text style={styles.tripSelectorText}>
+            {formatShortDate(trip.startedAt)}
           </Text>
-        ) : samplesError ? (
-          <View>
-            <Text style={styles.errorText}>
-              {samplesError}
+        </View>
+
+        {/* GPS route */}
+
+        <View style={styles.routeCard}>
+          {isLoadingSamples ? (
+            <Text style={styles.placeholder}>
+              Loading GPS route...
             </Text>
-
-            {onRetrySamples && (
-              <Pressable
-                style={styles.retryButton}
-                onPress={onRetrySamples}
-                accessibilityRole="button"
-                testID="retry-trip-samples"
-              >
-                <Text style={styles.retryText}>
-                  Retry
-                </Text>
-              </Pressable>
-            )}
-          </View>
-        ) : (
-          <TripRoute samples={samples} />
-        )}
-      </View>
-
-      {/* Compact Trip Statistics */}
-
-      <View
-        style={styles.card}
-        testID="driving-statistics"
-      >
-        <Text style={styles.sectionTitle}>
-          Trip statistics
-        </Text>
-
-        <View style={styles.statRow}>
-          <Text style={styles.statLabel}>
-            Distance
-          </Text>
-
-          <Text
-            style={styles.statValue}
-            testID="trip-distance"
-          >
-            {formatTripDistance(distance)}
-          </Text>
-        </View>
-
-        <View style={styles.statRow}>
-          <Text style={styles.statLabel}>
-            Duration
-          </Text>
-
-          <Text
-            style={styles.statValue}
-            testID="trip-duration"
-          >
-            {duration}
-          </Text>
-        </View>
-
-        {isLoadingSamples ? (
-          <Text style={styles.placeholder}>
-            Loading driving statistics...
-          </Text>
-        ) : samplesError ? (
-          <Text style={styles.errorText}>
-            Unable to load driving statistics.
-          </Text>
-        ) : (
-          <>
-            <View style={styles.statRow}>
-              <Text style={styles.statLabel}>
-                Average Recorded Speed
+          ) : samplesError ? (
+            <View>
+              <Text style={styles.errorText}>
+                {samplesError}
               </Text>
 
-              <Text style={styles.statValue}>
-                {formatSpeed(
+              {onRetrySamples && (
+                <Pressable
+                  style={styles.retryButton}
+                  onPress={onRetrySamples}
+                  accessibilityRole="button"
+                  testID="retry-trip-samples"
+                >
+                  <Text style={styles.retryText}>
+                    Retry
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          ) : (
+            <TripRoute samples={samples} />
+          )}
+        </View>
+
+        {/* Compact trip statistics */}
+
+        <View
+          style={styles.card}
+          testID="driving-statistics"
+        >
+          <StatRow
+            label="Distance"
+            value={formatTripDistance(distance)}
+            testID="trip-distance"
+          />
+
+          <StatRow
+            label="Duration"
+            value={duration}
+            testID="trip-duration"
+          />
+
+          {isLoadingSamples ? (
+            <Text style={styles.placeholder}>
+              Loading driving statistics...
+            </Text>
+          ) : samplesError ? (
+            <Text style={styles.errorText}>
+              Unable to load driving statistics.
+            </Text>
+          ) : (
+            <>
+              <StatRow
+                label="Average recorded speed"
+                value={formatSpeed(
                   statistics.averageSpeedKmh,
                 )}
-              </Text>
-            </View>
+              />
 
-            <View style={styles.statRow}>
-              <Text style={styles.statLabel}>
-                Maximum Speed
-              </Text>
-
-              <Text style={styles.statValue}>
-                {formatSpeed(
+              <StatRow
+                label="Maximum speed"
+                value={formatSpeed(
                   statistics.maximumSpeedKmh,
                 )}
-              </Text>
-            </View>
+              />
 
-            <View style={styles.statRow}>
-              <Text style={styles.statLabel}>
-                GPS Samples Recorded
-              </Text>
+              <StatRow
+                label="GPS samples"
+                value={String(
+                  statistics.totalSamples,
+                )}
+              />
 
-              <Text style={styles.statValue}>
-                {statistics.totalSamples}
-              </Text>
-            </View>
+              {statistics.totalSamples === 0 && (
+                <Text style={styles.notice}>
+                  No GPS measurements available.
+                </Text>
+              )}
+            </>
+          )}
+        </View>
 
-            {statistics.totalSamples === 0 && (
-              <Text style={styles.placeholder}>
-                No GPS measurements available.
-              </Text>
-            )}
-          </>
+        {/* Driving score */}
+
+        <TripScoreBreakdown
+          state={scoreState}
+          onRetry={retryScore}
+        />
+
+        {/* Compare trips */}
+
+        {onCompare && (
+          <Pressable
+            style={({ pressed }) => [
+              styles.compareButton,
+              pressed && styles.pressedButton,
+            ]}
+            onPress={onCompare}
+            accessibilityRole="button"
+            testID="compare-with-another-trip"
+          >
+            <Text style={styles.compareButtonText}>
+              Compare with another trip
+            </Text>
+          </Pressable>
         )}
-      </View>
 
-      {/* US09: Driving Score */}
+        {/* Recording information */}
 
-      <TripScoreBreakdown
-        state={scoreState}
-        onRetry={retryScore}
-      />
-
-      {/* Recording Information */}
-
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>
-          Recording information
-        </Text>
-
-        <Text style={styles.label}>
-          Start Time
-        </Text>
-
-        <Text style={styles.value}>
-          {formatDate(trip.startedAt)}
-        </Text>
-
-        <Text style={styles.label}>
-          End Time
-        </Text>
-
-        <Text style={styles.value}>
-          {formatDate(trip.endedAt)}
-        </Text>
-
-        <Text style={styles.label}>
-          Save Status
-        </Text>
-
-        <Text style={styles.savedText}>
-          Saved
-        </Text>
-
-        <Text style={styles.label}>
-          Recording Status
-        </Text>
-
-        <Text
-          style={
-            recordingStatus === 'Completed'
-              ? styles.savedText
-              : styles.value
-          }
-          testID="recording-status"
-        >
-          {recordingStatus}
-        </Text>
-      </View>
-
-      {/* US10: Trip Comparison */}
-      {/* Display when the parent provides navigation. */}
-
-      {onCompare && (
-        <Pressable
-          style={styles.compareButton}
-          onPress={onCompare}
-          accessibilityRole="button"
-          testID="compare-with-another-trip"
-        >
-          <Text style={styles.compareButtonText}>
-            Compare with another trip
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>
+            Recording information
           </Text>
-        </Pressable>
-      )}
 
+          <Text style={styles.infoLabel}>
+            Start Time
+          </Text>
+
+          <Text style={styles.infoValue}>
+            {formatDate(trip.startedAt)}
+          </Text>
+
+          <Text style={styles.infoLabel}>
+            End Time
+          </Text>
+
+          <Text style={styles.infoValue}>
+            {formatDate(trip.endedAt)}
+          </Text>
+
+          <View style={styles.divider} />
+
+          <StatRow
+            label="Save Status"
+            value="Saved"
+            highlighted
+          />
+
+          <StatRow
+            label="Recording Status"
+            value={recordingStatus}
+            highlighted={
+              recordingStatus === 'Completed'
+            }
+            testID="recording-status"
+          />
+        </View>
+      </View>
     </ScrollView>
   );
 }
@@ -391,135 +446,153 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
   },
 
-  content: {
-    paddingHorizontal: 20,
-    paddingTop: 32,
-    paddingBottom: 48,
+  scrollContent: {
+    paddingBottom: 24,
   },
 
   header: {
-    marginBottom: 22,
+    backgroundColor: COLORS.white,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 20,
   },
 
   eyebrow: {
-    fontSize: 12,
+    fontSize: 10,
     fontWeight: '600',
     color: COLORS.gray,
     letterSpacing: 0.5,
-    marginBottom: 12,
+    marginBottom: 10,
   },
 
   title: {
-    fontSize: 30,
+    fontSize: 28,
     fontWeight: '800',
     color: COLORS.navy,
-    marginBottom: 12,
+    letterSpacing: -0.8,
+    marginBottom: 8,
   },
 
   backButton: {
     alignSelf: 'flex-start',
-    paddingVertical: 6,
+    paddingVertical: 8,
+    minHeight: 40,
+    justifyContent: 'center',
   },
 
   backText: {
     color: COLORS.navy,
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '600',
+  },
+
+  content: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
   },
 
   tripSelector: {
     backgroundColor: COLORS.white,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 14,
-    paddingVertical: 17,
+    borderRadius: 12,
+    minHeight: 46,
     paddingHorizontal: 16,
+    justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
   },
 
   tripSelectorText: {
     color: COLORS.navy,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
   },
 
   routeCard: {
     backgroundColor: COLORS.white,
     borderRadius: 16,
-    padding: 16,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    padding: 12,
+    marginBottom: 14,
   },
 
   card: {
     backgroundColor: COLORS.white,
     borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    padding: 16,
+    marginBottom: 14,
   },
 
   sectionTitle: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: '700',
     color: COLORS.navy,
-    marginBottom: 16,
+    marginBottom: 12,
   },
 
   statRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 9,
+    paddingVertical: 7,
     gap: 12,
   },
 
   statLabel: {
     color: COLORS.gray,
-    fontSize: 14,
+    fontSize: 13,
     flex: 1,
   },
 
   statValue: {
     color: COLORS.navy,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
     textAlign: 'right',
   },
 
-  label: {
+  infoLabel: {
     color: COLORS.gray,
-    fontSize: 14,
-    marginTop: 12,
+    fontSize: 12,
+    marginTop: 8,
   },
 
-  value: {
+  infoValue: {
     color: COLORS.navy,
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '600',
     marginTop: 4,
+    marginBottom: 6,
   },
 
   savedText: {
     color: COLORS.green,
-    fontSize: 16,
-    fontWeight: '700',
-    marginTop: 4,
+  },
+
+  divider: {
+    height: 1,
+    backgroundColor: COLORS.border,
+    marginVertical: 8,
+  },
+
+  notice: {
+    color: COLORS.gray,
+    fontSize: 12,
+    textAlign: 'center',
+    paddingTop: 12,
   },
 
   placeholder: {
     color: COLORS.gray,
-    fontSize: 14,
+    fontSize: 13,
     textAlign: 'center',
     paddingVertical: 18,
   },
 
   errorText: {
     color: COLORS.red,
-    fontSize: 14,
+    fontSize: 13,
+    lineHeight: 20,
     marginVertical: 8,
   },
 
@@ -533,7 +606,7 @@ const styles = StyleSheet.create({
 
   retryText: {
     color: COLORS.navy,
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
   },
 
@@ -541,16 +614,22 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 14,
-    paddingVertical: 18,
+    borderRadius: 12,
+    minHeight: 48,
+    justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 6,
+    marginBottom: 14,
+    paddingHorizontal: 12,
   },
 
   compareButtonText: {
     color: COLORS.navy,
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '700',
+  },
+
+  pressedButton: {
+    opacity: 0.8,
   },
 });
 

@@ -32,7 +32,6 @@ import DriverDashboard from './src/screens/DriverDashboard';
 import TripDetailsScreen from './src/screens/TripDetailsScreen';
 import TripEventsScreen from './src/screens/TripEventsScreen';
 import ActiveTripScreen from './src/screens/ActiveTripScreen';
-import SharingSettingsScreen from './src/screens/SharingSettingsScreen';
 import ConsentingCustomersScreen from './src/screens/ConsentingCustomersScreen';
 import InsurerCustomerDetailsScreen from './src/screens/InsurerCustomerDetailsScreen';
 
@@ -177,10 +176,6 @@ function App() {
   const [showRegister, setShowRegister] =
     useState(false);
 
-  // US11: Sharing Settings navigation.
-  const [showSharingSettings, setShowSharingSettings] =
-    useState(false);
-
   const [tripService] = useState(
     () => new TripRecordingService(),
   );
@@ -275,7 +270,6 @@ function App() {
 
         setProfileResult(null);
         setSelectedCustomer(null);
-        setShowSharingSettings(false);
 
         signedInDriverRef.current = newUserId;
       }
@@ -316,7 +310,6 @@ function App() {
 
         if (event === 'SIGNED_OUT') {
           setShowRegister(false);
-          setShowSharingSettings(false);
           setSelectedCustomer(null);
         }
       },
@@ -1229,20 +1222,21 @@ function App() {
                 }
               />
             ) : (
-              <>
-                <ConsentingCustomersScreen
-                  key={session.user.id}
-                  onSelectCustomer={driverId => {
-                    setSelectedCustomer({
-                      administratorId:
-                        session.user.id,
-                      driverId,
-                    });
-                  }}
-                />
-
-                <LogoutButton supabase={supabase} />
-              </>
+              <ConsentingCustomersScreen
+                key={session.user.id}
+                onSelectCustomer={driverId => {
+                  setSelectedCustomer({
+                    administratorId: session.user.id,
+                    driverId,
+                  });
+                }}
+                logoutControl={
+                  <LogoutButton
+                    supabase={supabase}
+                    compact
+                  />
+                }
+              />
             )
           ) : !isDriver ? (
             <View style={styles.loadingContainer}>
@@ -1384,15 +1378,15 @@ function App() {
                 </Text>
               </Pressable>
             </>
-          ) : showSharingSettings ? (
-            <SharingSettingsScreen
-              onBack={() =>
-                setShowSharingSettings(false)
-              }
-            />
           ) : (
-            <>
               <DriverDashboard
+                key={session.user.id}
+                driverName={
+                  typeof session.user.user_metadata?.full_name ===
+                  'string'
+                    ? session.user.user_metadata.full_name
+                    : null
+                }
                 onStartTrip={handleStartTrip}
                 isStartingTrip={isStartingTrip}
                 trips={
@@ -1402,8 +1396,7 @@ function App() {
                 }
                 isLoadingTrips={
                   !history ||
-                  history.driverId !==
-                    session.user.id ||
+                  history.driverId !== session.user.id ||
                   history.loading
                 }
                 tripHistoryError={
@@ -1417,13 +1410,7 @@ function App() {
                     value => value + 1,
                   )
                 }
-                onSharingSettings={() =>
-                  setShowSharingSettings(true)
-                }
               />
-
-              <LogoutButton supabase={supabase} />
-            </>
           )
         ) : (
           <>
@@ -1460,7 +1447,7 @@ function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F5F0E8',
+    backgroundColor: '#FFFFFF',
   },
 
   loadingContainer: {
@@ -1471,7 +1458,7 @@ const styles = StyleSheet.create({
   },
 
   loadingText: {
-    color: '#7A6555',
+    color: '#667085',
     fontSize: 15,
     marginTop: 16,
     textAlign: 'center',
@@ -1509,14 +1496,26 @@ const styles = StyleSheet.create({
   },
 
   switchButton: {
-    padding: 20,
+    backgroundColor: '#F5F7FA',
+    paddingHorizontal: 24,
+    paddingTop: 16,
+    paddingBottom: 28,
     alignItems: 'center',
   },
 
   switchText: {
-    color: '#3E2C23',
+    color: '#14233D',
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '700',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E4E7EC',
+    borderRadius: 14,
+    overflow: 'hidden',
+    paddingVertical: 16,
+    paddingHorizontal: 12,
+    textAlign: 'center',
+    width: '100%',
   },
 });
 

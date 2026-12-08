@@ -1,4 +1,3 @@
-
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -21,8 +20,10 @@ import type {
   SharingConsent,
 } from '../services/ConsentService';
 
+// The dashboard supplies the shared bottom navigation.
+// Keep optional standalone back navigation for existing callers.
 type Props = {
-  onBack: () => void;
+  onBack?: () => void;
 };
 
 function SharingSettingsScreen({ onBack }: Props) {
@@ -136,22 +137,28 @@ function SharingSettingsScreen({ onBack }: Props) {
     <ScrollView
       style={styles.screen}
       contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
       testID="sharing-settings-screen"
     >
-      <Pressable
-        onPress={onBack}
-        style={styles.backButton}
-        accessibilityRole="button"
-      >
-        <Text style={styles.backText}>‹ Back to Dashboard</Text>
-      </Pressable>
+      <View style={styles.header}>
+        {onBack && (
+          <Pressable
+            onPress={onBack}
+            style={styles.backButton}
+            accessibilityRole="button"
+          >
+            <View style={styles.backChevron} />
+            <Text style={styles.backText}>Back to Dashboard</Text>
+          </Pressable>
+        )}
 
-      <Text style={styles.title}>Sharing Settings</Text>
-
-      <Text style={styles.subtitle}>
-        Manage which insurance companies can access your
-        driving information.
-      </Text>
+        <Text style={styles.eyebrow}>PRIVACY / CONSENT</Text>
+        <Text style={styles.title}>Sharing Settings</Text>
+        <Text style={styles.subtitle}>
+          Manage which insurance companies can access your
+          driving information.
+        </Text>
+      </View>
 
       {loading ? (
         <View style={styles.center}>
@@ -221,9 +228,11 @@ function SharingSettingsScreen({ onBack }: Props) {
                         {active ? 'Sharing enabled' : 'Not sharing'}
                       </Text>
                     </View>
-                    <Text style={styles.selectionIndicator}>
-                      {selectedId === company.id ? '●' : '○'}
-                    </Text>
+                    <View style={styles.selectionIndicator}>
+                      {selectedId === company.id && (
+                        <View style={styles.selectionDot} />
+                      )}
+                    </View>
                   </Pressable>
                 );
               })
@@ -275,7 +284,12 @@ function SharingSettingsScreen({ onBack }: Props) {
                 accessibilityRole="button"
                 testID="change-consent-button"
               >
-                <Text style={styles.actionButtonText}>
+                <Text
+                  style={[
+                    styles.actionButtonText,
+                    isSharing && styles.revokeButtonText,
+                  ]}
+                >
                   {saving
                     ? 'Saving...'
                     : isSharing
@@ -297,29 +311,57 @@ const styles = StyleSheet.create({
     backgroundColor: '#F5F7FA',
   },
   content: {
-    padding: 20,
-    paddingBottom: 48,
+    paddingHorizontal: 16,
+    paddingBottom: 28,
+  },
+  header: {
+    backgroundColor: '#FFFFFF',
+    marginHorizontal: -16,
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 16,
+    marginBottom: 16,
   },
   backButton: {
-    marginBottom: 24,
-    paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    paddingVertical: 10,
+    gap: 8,
+    marginBottom: 10,
+  },
+  backChevron: {
+    width: 8,
+    height: 8,
+    borderLeftWidth: 1.8,
+    borderBottomWidth: 1.8,
+    borderColor: '#14233D',
+    transform: [{ rotate: '45deg' }],
+    marginLeft: 2,
   },
   backText: {
     color: '#14233D',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '600',
   },
+  eyebrow: {
+    color: '#667085',
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.5,
+    marginBottom: 6,
+  },
   title: {
-    fontSize: 28,
-    fontWeight: '700',
+    fontSize: 27,
+    fontWeight: '800',
+    letterSpacing: -0.8,
     color: '#14233D',
   },
   subtitle: {
-    color: '#64748B',
-    fontSize: 15,
-    lineHeight: 22,
-    marginTop: 8,
-    marginBottom: 24,
+    color: '#667085',
+    fontSize: 14,
+    lineHeight: 19,
+    marginTop: 5,
   },
   center: {
     padding: 32,
@@ -328,16 +370,14 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
-    padding: 20,
-    marginBottom: 18,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    padding: 16,
+    marginBottom: 14,
   },
   sectionTitle: {
     fontSize: 18,
     fontWeight: '700',
     color: '#14233D',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   companyRow: {
     flexDirection: 'row',
@@ -345,7 +385,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#E4E7EC',
     borderRadius: 12,
     marginBottom: 10,
   },
@@ -363,16 +403,27 @@ const styles = StyleSheet.create({
   },
   statusText: {
     fontSize: 13,
-    color: '#64748B',
+    color: '#667085',
     marginTop: 4,
   },
   selectionIndicator: {
-    fontSize: 22,
-    color: '#FF6B20',
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.5,
+    borderColor: '#FF6B20',
+    alignItems: 'center',
+    justifyContent: 'center',
     marginLeft: 12,
   },
+  selectionDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#FF6B20',
+  },
   muted: {
-    color: '#64748B',
+    color: '#667085',
     fontSize: 14,
     marginTop: 8,
   },
@@ -385,7 +436,7 @@ const styles = StyleSheet.create({
     color: '#15803D',
   },
   disabled: {
-    color: '#64748B',
+    color: '#667085',
   },
   scopeTitle: {
     fontSize: 15,
@@ -399,7 +450,7 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   noticeText: {
-    color: '#64748B',
+    color: '#667085',
     fontSize: 13,
     lineHeight: 20,
     marginTop: 16,
@@ -407,9 +458,9 @@ const styles = StyleSheet.create({
   actionButton: {
     backgroundColor: '#FF6B20',
     borderRadius: 12,
-    paddingVertical: 16,
+    paddingVertical: 14,
     alignItems: 'center',
-    marginTop: 24,
+    marginTop: 20,
   },
   revokeButton: {
     backgroundColor: '#B91C1C',
@@ -418,9 +469,12 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   actionButtonText: {
-    color: '#FFFFFF',
+    color: '#14233D',
     fontSize: 16,
     fontWeight: '700',
+  },
+  revokeButtonText: {
+    color: '#FFFFFF',
   },
   errorCard: {
     backgroundColor: '#FEF2F2',

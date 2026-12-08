@@ -1,13 +1,8 @@
 /**
  * File Name: TripComparisonScreen.test.tsx
  * Project: Mobile Driver Analytics System
- * Author: Jacob Fonseca
- * Description: Tests trip selection, loading, empty, missing data, denied
- * access and stale results on the trip comparison screen.
- * User Story: US10 / AB#55
- * Task: AB#61
- *
- * @format
+ * Description: Tests comparison selectors,
+ * statistics, scores, errors and stale requests.
  */
 
 jest.mock('../src/supabase', () => ({
@@ -19,15 +14,39 @@ jest.mock('../src/supabase', () => ({
   },
 }));
 
+jest.mock(
+  '../src/services/SavedTripScoreAnalysisService',
+  () => ({
+    loadSavedTripScoreAnalysis: jest.fn(),
+  }),
+);
+
 import React from 'react';
+
 import { Text } from 'react-native';
-import ReactTestRenderer, { act } from 'react-test-renderer';
+
+import ReactTestRenderer, {
+  act,
+} from 'react-test-renderer';
 
 import TripComparisonScreen, {
   COMPARISON_LOAD_ERROR,
 } from '../src/screens/TripComparisonScreen';
-import type { ComparedTrip } from '../src/services/TripComparisonService';
-import type { TripHistoryItem } from '../src/services/TripHistoryService';
+
+import {
+  loadSavedTripScoreAnalysis,
+} from '../src/services/SavedTripScoreAnalysisService';
+
+import type {
+  ComparedTrip,
+} from '../src/services/TripComparisonService';
+
+import type {
+  TripHistoryItem,
+} from '../src/services/TripHistoryService';
+
+const mockLoadAnalysis =
+  jest.mocked(loadSavedTripScoreAnalysis);
 
 const trips: TripHistoryItem[] = [
   {
@@ -50,22 +69,53 @@ const trips: TripHistoryItem[] = [
   },
 ];
 
-function owned(tripId: string): ComparedTrip {
-  return { trip: trips.find(trip => trip.id === tripId)!, samples: [] };
+function owned(
+  tripId: string,
+): ComparedTrip {
+  return {
+    trip: trips.find(
+      trip => trip.id === tripId,
+    )!,
+    samples: [],
+  };
 }
 
 describe('TripComparisonScreen', () => {
-  let renderer: ReactTestRenderer.ReactTestRenderer;
+  let renderer:
+    ReactTestRenderer.ReactTestRenderer;
+
+  beforeEach(() => {
+    mockLoadAnalysis.mockReset();
+
+    mockLoadAnalysis.mockResolvedValue({
+      speeding: {
+        status: 'insufficientData',
+      },
+      harshBraking: {
+        status: 'insufficientData',
+      },
+      rapidAcceleration: {
+        status: 'insufficientData',
+      },
+    });
+  });
 
   function renderScreen(
-    props: Partial<React.ComponentProps<typeof TripComparisonScreen>> = {},
+    props: Partial<
+      React.ComponentProps<
+        typeof TripComparisonScreen
+      >
+    > = {},
   ) {
     act(() => {
       renderer = ReactTestRenderer.create(
         <TripComparisonScreen
           trips={trips}
-          loadTrip={jest.fn((tripId: string) =>
-            Promise.resolve(owned(tripId)),
+          loadTrip={jest.fn(
+            (tripId: string) =>
+              Promise.resolve(
+                owned(tripId),
+              ),
           )}
           onBack={jest.fn()}
           {...props}
@@ -76,22 +126,53 @@ describe('TripComparisonScreen', () => {
 
   function press(testID: string) {
     act(() => {
-      renderer.root.findAllByProps({ testID })[0].props.onPress();
+      renderer.root.findAllByProps({
+        testID,
+      })[0].props.onPress();
     });
   }
 
-  async function pressAsync(testID: string) {
+  async function pressAsync(
+    testID: string,
+  ) {
     await act(async () => {
-      renderer.root.findAllByProps({ testID })[0].props.onPress();
+      await renderer.root.findAllByProps({
+        testID,
+      })[0].props.onPress();
     });
+  }
+
+  function selectTrip(
+    slot: 'a' | 'b',
+    tripId: string,
+  ) {
+    press(`select-trip-${slot}`);
+    press(`compare-trip-${tripId}`);
   }
 
   function has(testID: string): boolean {
-    return renderer.root.findAllByProps({ testID }).length > 0;
+    return (
+      renderer.root.findAllByProps({
+        testID,
+      }).length > 0
+    );
   }
 
   function output(): string {
-    return JSON.stringify(renderer.toJSON());
+    return JSON.stringify(
+      renderer.toJSON(),
+    );
+  }
+
+  function rowText(key: string): string {
+    return JSON.stringify(
+      renderer.root
+        .findAllByProps({
+          testID: `comparison-row-${key}`,
+        })[0]
+        .findAllByType(Text)
+        .map(node => node.props.children),
+    );
   }
 
   afterEach(() => {
@@ -100,130 +181,391 @@ describe('TripComparisonScreen', () => {
         renderer.unmount();
       });
     }
+
+    jest.clearAllMocks();
   });
 
   test('shows an empty state with fewer than two trips', () => {
-    renderScreen({ trips: [trips[0]] });
+    renderScreen({
+      trips: [trips[0]],
+    });
 
-    expect(has('comparison-empty')).toBe(true);
-    expect(has('compare-selected-trips')).toBe(false);
+    expect(
+      has('comparison-empty'),
+    ).toBe(true);
+
+    expect(
+      has('compare-selected-trips'),
+    ).toBe(false);
   });
 
   test('shows a loading state while trips load', () => {
-    renderScreen({ trips: [], isLoadingTrips: true });
+    renderScreen({
+      trips: [],
+      isLoadingTrips: true,
+    });
 
-    expect(has('comparison-trips-loading')).toBe(true);
+    expect(
+      has('comparison-trips-loading'),
+    ).toBe(true);
   });
 
-  test('needs two distinct trips before comparing', () => {
-    const loadTrip = jest.fn((tripId: string) =>
-      Promise.resolve(owned(tripId)),
-    );
-    renderScreen({ loadTrip });
-
-    press('compare-trip-trip-a');
-    // Pressing the same trip again removes it instead of selecting it twice.
-    press('compare-trip-trip-a');
-    press('compare-trip-trip-a');
-
-    const button = renderer.root.findAllByProps({
-      testID: 'compare-selected-trips',
-    })[0];
-    expect(button.props.disabled).toBe(true);
-    expect(output()).toContain('Select 1 more');
-    expect(loadTrip).not.toHaveBeenCalled();
-  });
-
-  test('allows at most two selected trips', () => {
+  test('shows compact trip selectors', () => {
     renderScreen();
 
-    press('compare-trip-trip-a');
-    press('compare-trip-trip-b');
-    press('compare-trip-trip-c');
+    expect(
+      has('select-trip-a'),
+    ).toBe(true);
 
-    expect(output()).toContain('Selected as Trip 1');
-    expect(output()).toContain('Selected as Trip 2');
-    expect(output()).not.toContain('Selected as Trip 3');
+    expect(
+      has('select-trip-b'),
+    ).toBe(true);
+
+    expect(
+      has('compare-selected-trips'),
+    ).toBe(true);
+
+    expect(
+      has('compare-trip-trip-a'),
+    ).toBe(false);
   });
 
-  test('compares two owned trips side by side with missing values unavailable', async () => {
-    const loadTrip = jest.fn((tripId: string) =>
-      Promise.resolve(owned(tripId)),
+  test('requires two distinct selected trips', () => {
+    const loadTrip = jest.fn(
+      (tripId: string) =>
+        Promise.resolve(
+          owned(tripId),
+        ),
     );
+
     renderScreen({ loadTrip });
 
-    press('compare-trip-trip-a');
-    press('compare-trip-trip-b');
-    await pressAsync('compare-selected-trips');
+    selectTrip('a', 'trip-a');
 
-    expect(loadTrip).toHaveBeenCalledWith('trip-a');
-    expect(loadTrip).toHaveBeenCalledWith('trip-b');
-    expect(has('comparison-results')).toBe(true);
+    press('select-trip-b');
 
-    const distance = JSON.stringify(
-      renderer.root
-        .findAllByProps({ testID: 'comparison-row-distance' })[0]
-        .findAllByType(Text)
-        .map(node => node.props.children),
+    const duplicate =
+      renderer.root.findAllByProps({
+        testID: 'compare-trip-trip-a',
+      })[0];
+
+    expect(
+      duplicate.props.disabled,
+    ).toBe(true);
+
+    act(() => {
+      duplicate.props.onPress();
+    });
+
+    press('close-trip-picker');
+
+    const compareButton =
+      renderer.root.findAllByProps({
+        testID: 'compare-selected-trips',
+      })[0];
+
+    expect(
+      compareButton.props.disabled,
+    ).toBe(true);
+
+    expect(output()).toContain(
+      'Select 1 more',
     );
-    expect(distance).toContain('15.50 km');
-    expect(distance).toContain('Unavailable');
+
+    expect(loadTrip)
+      .not.toHaveBeenCalled();
   });
 
-  test("another driver's trip shows an error and no comparison", async () => {
-    const loadTrip = jest.fn((tripId: string) =>
-      tripId === 'trip-b'
-        ? Promise.reject(new Error('This trip is not available.'))
-        : Promise.resolve(owned(tripId)),
+  test('allows a selected trip to be replaced', async () => {
+    const loadTrip = jest.fn(
+      (tripId: string) =>
+        Promise.resolve(
+          owned(tripId),
+        ),
     );
+
     renderScreen({ loadTrip });
 
-    press('compare-trip-trip-a');
-    press('compare-trip-trip-b');
-    await pressAsync('compare-selected-trips');
+    selectTrip('a', 'trip-a');
+    selectTrip('b', 'trip-b');
+    selectTrip('a', 'trip-c');
 
-    expect(output()).toContain(COMPARISON_LOAD_ERROR);
-    expect(has('comparison-results')).toBe(false);
+    await pressAsync(
+      'compare-selected-trips',
+    );
+
+    expect(loadTrip)
+      .toHaveBeenCalledWith('trip-c');
+
+    expect(loadTrip)
+      .toHaveBeenCalledWith('trip-b');
+
+    expect(loadTrip)
+      .not.toHaveBeenCalledWith('trip-a');
   });
 
-  test('shows loading while the comparison is fetched', async () => {
-    let finish!: (value: ComparedTrip) => void;
-    const pending = new Promise<ComparedTrip>(resolve => {
-      finish = resolve;
-    });
-    renderScreen({ loadTrip: jest.fn(() => pending) });
+  test('allows a selection to be cleared', () => {
+    renderScreen();
 
-    press('compare-trip-trip-a');
-    press('compare-trip-trip-c');
-    press('compare-selected-trips');
+    selectTrip('a', 'trip-a');
+    selectTrip('b', 'trip-b');
 
-    expect(has('comparison-loading')).toBe(true);
+    press('select-trip-a');
+    press('clear-trip-selection');
 
-    await act(async () => {
-      finish(owned('trip-a'));
-    });
+    const button =
+      renderer.root.findAllByProps({
+        testID: 'compare-selected-trips',
+      })[0];
+
+    expect(
+      button.props.disabled,
+    ).toBe(true);
+
+    expect(output()).toContain(
+      'Select 1 more',
+    );
   });
 
-  test('changing the selection drops a comparison still loading', async () => {
+  test('compares owned trips with missing values unavailable', async () => {
+    const loadTrip = jest.fn(
+      (tripId: string) =>
+        Promise.resolve(
+          owned(tripId),
+        ),
+    );
+
+    renderScreen({ loadTrip });
+
+    selectTrip('a', 'trip-a');
+    selectTrip('b', 'trip-b');
+
+    await pressAsync(
+      'compare-selected-trips',
+    );
+
+    expect(loadTrip)
+      .toHaveBeenCalledWith('trip-a');
+
+    expect(loadTrip)
+      .toHaveBeenCalledWith('trip-b');
+
+    expect(
+      has('comparison-results'),
+    ).toBe(true);
+
+    expect(
+      rowText('distance'),
+    ).toContain('15.50 km');
+
+    expect(
+      rowText('distance'),
+    ).toContain('—');
+  });
+
+  test('another driver trip shows an error and no comparison', async () => {
+    const loadTrip = jest.fn(
+      (tripId: string) =>
+        tripId === 'trip-b'
+          ? Promise.reject(
+              new Error(
+                'This trip is not available.',
+              ),
+            )
+          : Promise.resolve(
+              owned(tripId),
+            ),
+    );
+
+    renderScreen({ loadTrip });
+
+    selectTrip('a', 'trip-a');
+    selectTrip('b', 'trip-b');
+
+    await pressAsync(
+      'compare-selected-trips',
+    );
+
+    expect(output()).toContain(
+      COMPARISON_LOAD_ERROR,
+    );
+
+    expect(
+      has('comparison-results'),
+    ).toBe(false);
+
+    expect(mockLoadAnalysis)
+      .not.toHaveBeenCalled();
+  });
+
+  test('shows loading while comparison is fetched', async () => {
     let finish!: () => void;
-    const gate = new Promise<void>(resolve => {
-      finish = resolve;
-    });
-    const loadTrip = jest.fn(async (tripId: string) => {
-      await gate;
-      return owned(tripId);
-    });
+
+    const gate = new Promise<void>(
+      resolve => {
+        finish = resolve;
+      },
+    );
+
+    const loadTrip = jest.fn(
+      async (tripId: string) => {
+        await gate;
+
+        return owned(tripId);
+      },
+    );
+
     renderScreen({ loadTrip });
 
-    press('compare-trip-trip-a');
-    press('compare-trip-trip-c');
+    selectTrip('a', 'trip-a');
+    selectTrip('b', 'trip-c');
+
     press('compare-selected-trips');
-    press('compare-trip-trip-c');
+
+    expect(
+      has('comparison-loading'),
+    ).toBe(true);
 
     await act(async () => {
       finish();
     });
 
-    expect(has('comparison-results')).toBe(false);
+    expect(
+      has('comparison-results'),
+    ).toBe(true);
+  });
+
+  test('changing selection drops stale comparison results', async () => {
+    let finish!: () => void;
+
+    const gate = new Promise<void>(
+      resolve => {
+        finish = resolve;
+      },
+    );
+
+    const loadTrip = jest.fn(
+      async (tripId: string) => {
+        await gate;
+
+        return owned(tripId);
+      },
+    );
+
+    renderScreen({ loadTrip });
+
+    selectTrip('a', 'trip-a');
+    selectTrip('b', 'trip-c');
+
+    press('compare-selected-trips');
+
+    selectTrip('b', 'trip-b');
+
+    await act(async () => {
+      finish();
+    });
+
+    expect(
+      has('comparison-results'),
+    ).toBe(false);
+  });
+
+  test('compares individual scores and event counts', async () => {
+    mockLoadAnalysis
+      .mockResolvedValueOnce({
+        speeding: {
+          status: 'completed',
+          eventCount: 2,
+        },
+        harshBraking: {
+          status: 'completed',
+          eventCount: 1,
+        },
+        rapidAcceleration: {
+          status: 'completed',
+          eventCount: 0,
+        },
+      })
+      .mockResolvedValueOnce({
+        speeding: {
+          status: 'completed',
+          eventCount: 0,
+        },
+        harshBraking: {
+          status: 'completed',
+          eventCount: 0,
+        },
+        rapidAcceleration: {
+          status: 'completed',
+          eventCount: 0,
+        },
+      });
+
+    renderScreen();
+
+    selectTrip('a', 'trip-a');
+    selectTrip('b', 'trip-c');
+
+    await pressAsync(
+      'compare-selected-trips',
+    );
+
+    expect(
+      rowText('score'),
+    ).toContain('86/100');
+
+    expect(
+      rowText('score'),
+    ).toContain('100/100');
+
+    expect(
+      rowText('speeding'),
+    ).toContain('2');
+  });
+
+  test('does not fabricate unavailable scores', async () => {
+    renderScreen();
+
+    selectTrip('a', 'trip-a');
+    selectTrip('b', 'trip-b');
+
+    await pressAsync(
+      'compare-selected-trips',
+    );
+
+    expect(
+      rowText('score'),
+    ).toContain('—');
+
+    expect(
+      rowText('score'),
+    ).not.toContain('100/100');
+  });
+
+  test('preserves statistics when score retrieval fails', async () => {
+    mockLoadAnalysis.mockRejectedValue(
+      new Error('Score retrieval failed'),
+    );
+
+    renderScreen();
+
+    selectTrip('a', 'trip-a');
+    selectTrip('b', 'trip-b');
+
+    await pressAsync(
+      'compare-selected-trips',
+    );
+
+    expect(
+      has('comparison-results'),
+    ).toBe(true);
+
+    expect(
+      rowText('distance'),
+    ).toContain('15.50 km');
+
+    expect(
+      rowText('score'),
+    ).toContain('—');
   });
 });

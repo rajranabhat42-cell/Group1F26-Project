@@ -384,4 +384,99 @@ describe('ConsentingCustomersScreen', () => {
     expect(onSelectCustomer)
       .toHaveBeenCalledWith('driver-1');
   });
+
+    test('filters customers by name', async () => {
+    await renderScreen();
+
+    const search =
+      findByTestId('customer-search')[0];
+
+    await act(async () => {
+      search.props.onChangeText('alex');
+    });
+
+    expect(getOutput()).toContain(
+      'Alex Morgan',
+    );
+
+    expect(getOutput()).not.toContain(
+      'Jordan Smith',
+    );
+
+    expect(
+      findByTestId('customer-count')[0]
+        .props.children,
+    ).toBe(2);
+  });
+
+  test('filters customers by email', async () => {
+    await renderScreen();
+
+    const search =
+      findByTestId('customer-search')[0];
+
+    await act(async () => {
+      search.props.onChangeText(
+        'JORDAN@EXAMPLE.COM',
+      );
+    });
+
+    expect(getOutput()).toContain(
+      'Jordan Smith',
+    );
+
+    expect(getOutput()).not.toContain(
+      'Alex Morgan',
+    );
+  });
+
+  test('shows an empty search state and clears the query', async () => {
+    await renderScreen();
+
+    const search =
+      findByTestId('customer-search')[0];
+
+    await act(async () => {
+      search.props.onChangeText(
+        'nonexistent-customer',
+      );
+    });
+
+    expect(
+      findByTestId(
+        'customer-search-empty',
+      ).length,
+    ).toBeGreaterThan(0);
+
+    await pressButton(
+      'reset-customer-search',
+    );
+
+    expect(getOutput()).toContain(
+      'Alex Morgan',
+    );
+
+    expect(getOutput()).toContain(
+      'Jordan Smith',
+    );
+  });
+
+  test('displays readable consent scope', async () => {
+    mockGetCustomers.mockResolvedValueOnce([
+      {
+        ...customerOne,
+        scope: 'scores_and_trips',
+      },
+    ]);
+
+    await renderScreen();
+
+    expect(getOutput()).toContain(
+      'Scores and trips',
+    );
+
+    expect(getOutput()).not.toContain(
+      '"children":["scores_and_trips"]',
+    );
+  });
 });
