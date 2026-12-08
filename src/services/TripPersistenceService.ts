@@ -1,3 +1,4 @@
+
 import { supabase } from '../supabase';
 
 import type {
@@ -8,13 +9,17 @@ import {
   enrichSavedTripSpeedLimits,
 } from './SpeedLimitLookupService';
 
+import {
+  calculateTripStatistics,
+} from './TripStatisticsService';
+
 export type SavedRecordingStatus =
   | 'stopped'
   | 'incomplete';
 
-// Enable only for controlled academic testing
-// using simulated GPS routes.
-const ENABLE_SPEED_LIMIT_LOOKUP = false;
+// Enable only during controlled development testing
+// with simulated GPS routes.
+const ENABLE_SIMULATED_ROUTE_LOOKUP = __DEV__;
 
 export interface TripSaveRequest {
   tripId: string;
@@ -33,19 +38,39 @@ export interface TripSaveRequest {
 export async function saveRecordedTrip(
   trip: TripSaveRequest,
 ): Promise<void> {
+  // Calculate distance using the same service
+  // used by Trip Details and Trip Comparison.
+  const statistics =
+    calculateTripStatistics(trip.samples);
+
+  const distanceKm =
+    typeof trip.distanceKm === 'number' &&
+    Number.isFinite(trip.distanceKm) &&
+    trip.distanceKm >= 0
+      ? trip.distanceKm
+      : statistics.totalSamples >= 2
+        ? statistics.distanceKm
+        : null;
+
   const { data, error } = await supabase.rpc(
     'save_recorded_trip_v2',
     {
       p_trip_id: trip.tripId,
+
       p_started_at: new Date(
         trip.startedAt,
       ).toISOString(),
+
       p_ended_at: new Date(
         trip.endedAt,
       ).toISOString(),
+
       p_time_zone: trip.timeZone,
-      p_distance_km: trip.distanceKm,
+
+      p_distance_km: distanceKm,
+
       p_samples: trip.samples,
+
       p_recording_status:
         trip.recordingStatus ?? 'stopped',
     },
@@ -63,18 +88,20 @@ export async function saveRecordedTrip(
     );
   }
 
-  // Enrich completed trips after successful saving.
-  // Lookup failures must not interrupt trip persistence.
+  // Retrieve road speed limits for simulated trips
+  // during controlled development testing.
   if (
-    ENABLE_SPEED_LIMIT_LOOKUP &&
+    ENABLE_SIMULATED_ROUTE_LOOKUP &&
     trip.recordingStatus !== 'incomplete' &&
     trip.samples.length >= 2
   ) {
-    enrichSavedTripSpeedLimits(trip).catch(lookupError => {
-      console.warn(
-        '[US09] Speed limit enrichment failed:',
-        lookupError,
-      );
-    });
+    enrichSavedTripSpeedLimits(trip).catch(
+      lookupError => {
+        console.warn(
+          '[US09] Speed limit enrichment failed:',
+          lookupError,
+        );
+      },
+    );
   }
 }

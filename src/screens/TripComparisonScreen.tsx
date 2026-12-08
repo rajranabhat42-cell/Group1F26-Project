@@ -193,7 +193,8 @@ function formatEventCount(
 ): string {
   const result = analysis?.[category];
 
-  return result?.status === 'completed'
+  return result?.status === 'completed' ||
+    result?.status === 'partial'
     ? String(result.eventCount)
     : 'Unavailable';
 }
