@@ -1260,6 +1260,12 @@ function App() {
           ) : reviewTripId ? (
             <TripEventsScreen
               tripId={reviewTripId}
+              backLabel={
+                selectedTrip?.id === reviewTripId &&
+                selectedTripOwned
+                  ? 'Back to trip details'
+                  : 'Back to dashboard'
+              }
               onClose={() => {
                 setReviewTripId(null);
 
@@ -1269,16 +1275,11 @@ function App() {
                 ) {
                   resetTripInterface();
 
-                  setRestoredUserId(
-                    session.user.id,
-                  );
+                  setRestoredUserId(session.user.id);
 
                   setHistoryRetryKey(
                     value => value + 1,
                   );
-                } else {
-                  setSelectedTrip(null);
-                  setSampleResult(null);
                 }
               }}
             />
