@@ -1157,7 +1157,7 @@ function App() {
 
       <SafeAreaView
         style={styles.container}
-        edges={['top']}
+        edges={['top', 'bottom', 'left', 'right']}
       >
         {!ready ? (
           <View style={styles.loadingContainer}>
