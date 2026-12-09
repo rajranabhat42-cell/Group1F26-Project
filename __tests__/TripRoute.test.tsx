@@ -188,4 +188,89 @@ describe('TripRoute', () => {
 
     expect(unorderedSamples).toEqual(original);
   });
+
+
+  test('disables all map gestures', () => {
+    const root = renderRoute(samples);
+
+    const map = root.findByProps({
+      testID: 'trip-street-map',
+    });
+
+    expect(map.props.dragPan).toBe(false);
+    expect(map.props.touchZoom).toBe(false);
+    expect(map.props.doubleTapZoom).toBe(false);
+    expect(map.props.doubleTapHoldZoom).toBe(false);
+    expect(map.props.touchRotate).toBe(false);
+    expect(map.props.touchPitch).toBe(false);
+  });
+
+  test('uses the OpenFreeMap street style', () => {
+    const root = renderRoute(samples);
+
+    const map = root.findByProps({
+      testID: 'trip-street-map',
+    });
+
+    expect(map.props.mapStyle).toBe(
+      'https://tiles.openfreemap.org/styles/liberty',
+    );
+  });
+
+  test('renders GPS coordinates in geographic order', () => {
+    const root = renderRoute(samples);
+
+    const route = root.findByProps({
+      id: 'trip-route-source',
+    });
+
+    expect(route.props.data.geometry).toEqual({
+      type: 'LineString',
+      coordinates: [
+        [-80.490, 43.450],
+        [-80.491, 43.451],
+        [-80.492, 43.452],
+      ],
+    });
+  });
+
+  test('preserves start and end marker colours', () => {
+    const root = renderRoute(samples);
+
+    const start = root.findByProps({
+      id: 'trip-start-marker',
+    });
+
+    const end = root.findByProps({
+      id: 'trip-end-marker',
+    });
+
+    expect(start.props.paint['circle-color']).toBe(
+      '#14233D',
+    );
+
+    expect(end.props.paint['circle-color']).toBe(
+      '#FF6B20',
+    );
+  });
+
+  test('places markers at the route endpoints', () => {
+    const root = renderRoute(samples);
+
+    const start = root.findByProps({
+      id: 'trip-start-source',
+    });
+
+    const end = root.findByProps({
+      id: 'trip-end-source',
+    });
+
+    expect(start.props.data.geometry.coordinates).toEqual(
+      [-80.490, 43.450],
+    );
+
+    expect(end.props.data.geometry.coordinates).toEqual(
+      [-80.492, 43.452],
+    );
+  });
 });
