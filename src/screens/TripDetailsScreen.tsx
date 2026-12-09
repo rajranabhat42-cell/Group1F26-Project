@@ -247,6 +247,7 @@ function TripDetailsScreen({
       style={styles.screen}
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}
+      stickyHeaderIndices={[0]}
       testID="trip-details-screen"
     >
       {/* Header */}
@@ -267,7 +268,7 @@ function TripDetailsScreen({
           testID="back-to-history"
         >
           <Text style={styles.backText}>
-            ‹ Back to history
+            ‹ Back to dashboard
           </Text>
         </Pressable>
       </View>

@@ -17,9 +17,9 @@ export type SavedRecordingStatus =
   | 'stopped'
   | 'incomplete';
 
-// Enable only during controlled development testing
-// with simulated GPS routes.
-const ENABLE_SIMULATED_ROUTE_LOOKUP = __DEV__;
+// Enable road speed-limit lookup for recorded trips
+// in both development and release builds.
+const ENABLE_ROUTE_LOOKUP = true;
 
 export interface TripSaveRequest {
   tripId: string;
@@ -88,10 +88,9 @@ export async function saveRecordedTrip(
     );
   }
 
-  // Retrieve road speed limits for simulated trips
-  // during controlled development testing.
+  // Retrieve road speed limits for completed trips.
   if (
-    ENABLE_SIMULATED_ROUTE_LOOKUP &&
+    ENABLE_ROUTE_LOOKUP &&
     trip.recordingStatus !== 'incomplete' &&
     trip.samples.length >= 2
   ) {
